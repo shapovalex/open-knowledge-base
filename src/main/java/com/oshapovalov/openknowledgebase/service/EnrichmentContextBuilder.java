@@ -31,7 +31,7 @@ public class EnrichmentContextBuilder {
     public record MethodEnrichmentContext(
         String id, String signature, String modifiers, String sourceCode,
         String returnTypeFqn, String className, String classKind, String classDoc,
-        List<String> annotations
+        List<String> annotations, List<String> parameters, List<String> thrownExceptions
     ) {}
 
     public record FieldEnrichmentContext(
@@ -104,16 +104,19 @@ public class EnrichmentContextBuilder {
         Optional<Map<String, Object>> row = neo4jClient.query("""
             MATCH (c:JavaClass)-[:HAS_METHOD]->(m:JavaMethod {id: $id})
             OPTIONAL MATCH (m)-[:ANNOTATED_WITH]->(ann:JavaClass)
+            OPTIONAL MATCH (m)-[:ACCEPTS]->(param:JavaParameter)
+            OPTIONAL MATCH (m)-[:THROWS]->(thrown:JavaClass)
             RETURN m.signature AS signature, m.modifiers AS modifiers,
                    m.sourceCode AS sourceCode, m.returnTypeFqn AS returnTypeFqn,
-                   c.documentation AS classDoc, c.simpleName AS className,
-                   c.kind AS classKind,
-                   collect(DISTINCT ann.simpleName) AS annotations
+                   c.documentation AS classDoc, c.simpleName AS className, c.kind AS classKind,
+                   collect(distinct ann.simpleName) AS annotations,
+                   collect(distinct param.name + ': ' + param.typeFqn) AS parameters,
+                   collect(distinct thrown.simpleName) AS thrownExceptions
             """)
             .in(database).bindAll(Map.of("id", id)).fetch().first();
         if (row.isEmpty()) {
             log.warn("No context found for method {}", id);
-            return new MethodEnrichmentContext(id, id, "", "", "", "", "CLASS", "", List.of());
+            return new MethodEnrichmentContext(id, id, "", "", "", "", "CLASS", "", List.of(), List.of(), List.of());
         }
         Map<String, Object> r = row.get();
         return new MethodEnrichmentContext(
@@ -125,7 +128,9 @@ public class EnrichmentContextBuilder {
             str(r, "className"),
             str(r, "classKind"),
             str(r, "classDoc"),
-            strings(r, "annotations")
+            strings(r, "annotations"),
+            strings(r, "parameters"),
+            strings(r, "thrownExceptions")
         );
     }
 
@@ -188,6 +193,10 @@ public class EnrichmentContextBuilder {
           .append("Modifiers: ").append(ctx.modifiers()).append("\n");
         if (!ctx.annotations().isEmpty())
             sb.append("Annotations: ").append(String.join(", ", ctx.annotations())).append("\n");
+        if (!ctx.parameters().isEmpty())
+            sb.append("Parameters: ").append(String.join(", ", ctx.parameters())).append("\n");
+        if (!ctx.thrownExceptions().isEmpty())
+            sb.append("Throws: ").append(String.join(", ", ctx.thrownExceptions())).append("\n");
         sb.append("\nSource code:\n").append(ctx.sourceCode());
         return sb.toString();
     }

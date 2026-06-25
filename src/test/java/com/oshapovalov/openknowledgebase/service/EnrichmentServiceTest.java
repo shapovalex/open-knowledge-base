@@ -90,7 +90,7 @@ class EnrichmentServiceTest {
         String fieldId = "com.example.Foo#name";
         MethodEnrichmentContext methodCtx = new MethodEnrichmentContext(
             methodId, "bar()", "public", "public void bar() {}", "void",
-            "Foo", "CLASS", "Foo does things.", List.of());
+            "Foo", "CLASS", "Foo does things.", List.of(), List.of(), List.of());
         FieldEnrichmentContext fieldCtx = new FieldEnrichmentContext(
             fieldId, "name", "String", "private", "Foo", "Foo does things.", List.of());
 

@@ -45,7 +45,9 @@ class EnrichmentContextBuilderTest {
             "UserService",
             "CLASS",
             "Manages user accounts and persistence.",
-            List.of("Transactional")
+            List.of("Transactional"),
+            List.of("id: Long"),
+            List.of("EntityNotFoundException")
         );
 
         String prompt = builder.buildMethodPrompt(ctx);
@@ -55,6 +57,8 @@ class EnrichmentContextBuilderTest {
         assertThat(prompt).contains("Manages user accounts and persistence.");
         assertThat(prompt).contains("Transactional");
         assertThat(prompt).contains("public User findById(Long id)");
+        assertThat(prompt).contains("id: Long");
+        assertThat(prompt).contains("EntityNotFoundException");
     }
 
     @Test

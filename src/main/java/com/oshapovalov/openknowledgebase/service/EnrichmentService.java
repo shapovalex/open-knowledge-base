@@ -31,7 +31,7 @@ public class EnrichmentService {
         this.enrichmentExecutor = enrichmentExecutor;
     }
 
-    @Async("taskExecutor")
+    @Async("enrichmentExecutor")
     public void enrichAsync(String taskId, String database) {
         taskRegistry.updateStatus(taskId, TaskStatusEnum.RUNNING);
         try {
