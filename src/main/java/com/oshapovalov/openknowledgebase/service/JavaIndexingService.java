@@ -45,10 +45,17 @@ public class JavaIndexingService {
             List<File> javaFiles = collectJavaFiles(path);
             taskRegistry.setFilesFound(taskId, javaFiles.size());
 
+            List<Path> sourceRoots = detectSourceRoots(path);
+            List<Path> classDirs   = detectClassDirectories(path);
+            TypeSolver typeSolver  = buildTypeSolver(sourceRoots, classDirs, getClass().getClassLoader());
+            ParserConfiguration parserConfig = new ParserConfiguration()
+                .setSymbolResolver(new JavaSymbolSolver(typeSolver));
+            JavaParser parser = new JavaParser(parserConfig);
+
             Map<String, JavaClassNode> classIndex = new LinkedHashMap<>();
             for (File file : javaFiles) {
                 try {
-                    List<JavaClassNode> parsed = javaParserService.parseFile(file, new JavaParser());
+                    List<JavaClassNode> parsed = javaParserService.parseFile(file, parser);
                     for (JavaClassNode cls : parsed) {
                         classIndex.put(cls.getFullyQualifiedName(), cls);
                     }
