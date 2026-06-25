@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Open Knowledge Base</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 40px auto; padding: 0 20px; color: #222; }
+    h1 { font-size: 1.4rem; }
+    h2 { font-size: 1.1rem; margin-top: 2rem; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
+    .form-row { display: flex; gap: 8px; margin-top: 12px; }
+    input[type=text] { flex: 1; padding: 8px 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.95rem; }
+    button { padding: 8px 16px; background: #0066cc; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 0.95rem; }
+    button:disabled { background: #aaa; cursor: not-allowed; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.9rem; }
+    th { text-align: left; padding: 8px; background: #f0f0f0; border-bottom: 2px solid #ccc; }
+    td { padding: 8px; border-bottom: 1px solid #eee; vertical-align: top; }
+    .status { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 0.8rem; font-weight: bold; }
+    .status-PENDING  { background: #fff3cd; color: #856404; }
+    .status-RUNNING  { background: #cce5ff; color: #004085; }
+    .status-COMPLETED{ background: #d4edda; color: #155724; }
+    .status-FAILED   { background: #f8d7da; color: #721c24; }
+    .errors { margin-top: 6px; font-size: 0.82rem; color: #721c24; }
+    .no-tasks { color: #888; font-size: 0.9rem; margin-top: 12px; }
+    #error-msg { color: #a00; margin-top: 8px; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <h1>Open Knowledge Base</h1>
+
+  <h2>Index Java Sources</h2>
+  <div class="form-row">
+    <input type="text" id="path-input" placeholder="/absolute/path/to/java/project" />
+    <button id="index-btn">Index Java Sources</button>
+  </div>
+  <div id="error-msg"></div>
+
+  <h2>Task Tracker</h2>
+  <div id="task-table-container"><p class="no-tasks">No tasks yet.</p></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
