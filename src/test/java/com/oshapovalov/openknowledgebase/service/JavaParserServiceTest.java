@@ -1,6 +1,11 @@
 package com.oshapovalov.openknowledgebase.service;
 
 import com.github.javaparser.JavaParser;
+import com.github.javaparser.ParserConfiguration;
+import com.github.javaparser.symbolsolver.JavaSymbolSolver;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.oshapovalov.openknowledgebase.model.JavaClassKind;
 import com.oshapovalov.openknowledgebase.model.JavaClassNode;
 import com.oshapovalov.openknowledgebase.model.JavaMethodNode;
@@ -157,6 +162,46 @@ class JavaParserServiceTest {
             .filter(m -> m.getName().equals("run")).findFirst().orElseThrow();
         assertThat(runMethod.getCalls())
             .anyMatch(c -> c.methodName().equals("validate") && "this".equals(c.targetClassFqn()));
+    }
+
+    @Test
+    void parseFile_samePackageMethodCall_symbolSolverResolvesCorrectClassFqn(@TempDir Path dir)
+            throws Exception {
+        // JavaParserTypeSolver requires package-directory structure
+        Path pkgDir = dir.resolve("com/example");
+        Files.createDirectories(pkgDir);
+
+        writeJava(pkgDir, "UserService.java", """
+            package com.example;
+            public class UserService {
+                public void save(String name) {}
+            }
+            """);
+        File callerFile = writeJava(pkgDir, "OrderService.java", """
+            package com.example;
+            public class OrderService {
+                private UserService userService;
+                public void process() {
+                    userService.save("test");
+                }
+            }
+            """);
+
+        CombinedTypeSolver solver = new CombinedTypeSolver();
+        solver.add(new ReflectionTypeSolver(false));
+        solver.add(new JavaParserTypeSolver(dir)); // dir = source root (parent of com/example)
+        ParserConfiguration config = new ParserConfiguration()
+            .setSymbolResolver(new JavaSymbolSolver(solver));
+        JavaParser parser = new JavaParser(config);
+
+        JavaClassNode cls = service.parseFile(callerFile, parser).get(0);
+        JavaMethodNode processMethod = cls.getMethods().stream()
+            .filter(m -> m.getName().equals("process"))
+            .findFirst().orElseThrow();
+
+        assertThat(processMethod.getCalls())
+            .anyMatch(c -> "save".equals(c.methodName())
+                        && "com.example.UserService".equals(c.targetClassFqn()));
     }
 
     private File writeJava(Path dir, String filename, String content) throws IOException {

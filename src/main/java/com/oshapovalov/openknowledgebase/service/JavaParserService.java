@@ -8,6 +8,8 @@ import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.type.Type;
+import com.github.javaparser.resolution.UnsolvedSymbolException;
+import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.oshapovalov.openknowledgebase.model.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -143,11 +145,19 @@ public class JavaParserService {
             node.getAnnotationFqns().add(resolveType(a.getNameAsString(), importMap, packageName)));
 
         decl.findAll(MethodCallExpr.class).forEach(call -> {
-            String scopeFqn = call.getScope()
-                .map(scope -> resolveType(scope.toString(), importMap, packageName))
-                .orElse("this");
-            node.getCalls().add(
-                new JavaMethodNode.MethodCall(scopeFqn, call.getNameAsString()));
+            try {
+                ResolvedMethodDeclaration resolved = call.resolve();
+                String targetClassFqn = resolved.declaringType().getQualifiedName();
+                node.getCalls().add(new JavaMethodNode.MethodCall(targetClassFqn, call.getNameAsString()));
+            } catch (UnsolvedSymbolException | UnsupportedOperationException | IllegalStateException e) {
+                log.warn("Could not resolve call {}.{}(): {}",
+                    call.getScope().map(Object::toString).orElse("this"),
+                    call.getNameAsString(), e.getMessage());
+                String scopeFqn = call.getScope()
+                    .map(scope -> resolveType(scope.toString(), importMap, packageName))
+                    .orElse("this");
+                node.getCalls().add(new JavaMethodNode.MethodCall(scopeFqn, call.getNameAsString()));
+            }
         });
 
         return node;
