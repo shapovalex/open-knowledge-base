@@ -27,7 +27,7 @@ class OpenAiLlmClientTest {
     }
 
     @Test
-    void generateDocumentation_parsesChoicesContent() {
+    void generateDocumentation_returnsContent() {
         server.expect(requestTo("https://api.openai.com/v1/chat/completions"))
             .andExpect(method(org.springframework.http.HttpMethod.POST))
             .andExpect(header("Authorization", "Bearer test-key"))
@@ -42,9 +42,10 @@ class OpenAiLlmClientTest {
     }
 
     @Test
-    void generateEmbedding_parsesDataEmbedding() {
+    void generateEmbedding_returnsFloatArray() {
         server.expect(requestTo("https://api.openai.com/v1/embeddings"))
             .andExpect(method(org.springframework.http.HttpMethod.POST))
+            .andExpect(header("Authorization", "Bearer test-key"))
             .andRespond(withSuccess("""
                 {"data":[{"embedding":[0.5,0.6]}]}
                 """, MediaType.APPLICATION_JSON));
