@@ -8,6 +8,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -31,10 +32,15 @@ public class JavaIndexingController {
                 .body(Map.of("error", "Path does not exist or is not a directory"));
         }
         String normalizedPath = resolved.toString();
-        String taskId = taskRegistry.createTask("JAVA_INDEXING", normalizedPath);
-        indexingService.indexAsync(taskId, normalizedPath);
+        List<String> jars = request.classpathJars() != null ? request.classpathJars() : List.of();
+        String database = (request.database() == null || request.database().isBlank())
+            ? "neo4j" : request.database();
+        String taskId = taskRegistry.createTask("JAVA_INDEXING", normalizedPath, database);
+        indexingService.indexAsync(taskId, normalizedPath, jars, database);
         return ResponseEntity.ok(Map.of("taskId", taskId, "status", "PENDING"));
     }
 
-    public record IndexRequest(@NotBlank String path) {}
+    public record IndexRequest(@NotBlank String path,
+                                List<String> classpathJars,
+                                String database) {}
 }

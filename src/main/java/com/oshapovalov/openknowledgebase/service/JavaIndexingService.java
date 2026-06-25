@@ -4,10 +4,7 @@ import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
-import com.github.javaparser.symbolsolver.resolution.typesolvers.ClassLoaderTypeSolver;
-import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
-import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver;
-import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.*;
 import com.oshapovalov.openknowledgebase.model.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,18 +25,21 @@ public class JavaIndexingService {
 
     private final TaskRegistry taskRegistry;
     private final JavaParserService javaParserService;
+    private final SyntheticMethodEnricher syntheticMethodEnricher;
     private final Neo4jClient neo4jClient;
 
     public JavaIndexingService(TaskRegistry taskRegistry,
                                 JavaParserService javaParserService,
+                                SyntheticMethodEnricher syntheticMethodEnricher,
                                 Neo4jClient neo4jClient) {
         this.taskRegistry = taskRegistry;
         this.javaParserService = javaParserService;
+        this.syntheticMethodEnricher = syntheticMethodEnricher;
         this.neo4jClient = neo4jClient;
     }
 
     @Async("taskExecutor")
-    public void indexAsync(String taskId, String path) {
+    public void indexAsync(String taskId, String path, List<String> classpathJars, String database) {
         taskRegistry.updateStatus(taskId, TaskStatusEnum.RUNNING);
         try {
             List<File> javaFiles = collectJavaFiles(path);
@@ -47,7 +47,8 @@ public class JavaIndexingService {
 
             List<Path> sourceRoots = detectSourceRoots(path);
             List<Path> classDirs   = detectClassDirectories(path);
-            TypeSolver typeSolver  = buildTypeSolver(sourceRoots, classDirs, getClass().getClassLoader());
+            List<Path> jarFiles    = detectJarFiles(path, classpathJars);
+            TypeSolver typeSolver  = buildTypeSolver(sourceRoots, classDirs, jarFiles, getClass().getClassLoader());
             ParserConfiguration parserConfig = new ParserConfiguration()
                 .setSymbolResolver(new JavaSymbolSolver(typeSolver));
             JavaParser parser = new JavaParser(parserConfig);
@@ -66,7 +67,8 @@ public class JavaIndexingService {
                 }
             }
 
-            writeToNeo4j(classIndex);
+            syntheticMethodEnricher.enrichAll(classIndex.values());
+            writeToNeo4j(classIndex, database);
 
             TaskStatusEnum finalStatus = classIndex.isEmpty() && !javaFiles.isEmpty()
                 ? TaskStatusEnum.FAILED : TaskStatusEnum.COMPLETED;
@@ -87,8 +89,8 @@ public class JavaIndexingService {
         }
     }
 
-    private void writeToNeo4j(Map<String, JavaClassNode> classIndex) {
-        // Collect all referenced type FQNs to create stubs for external types
+    private void writeToNeo4j(Map<String, JavaClassNode> classIndex, String database) {
+        // Collect all referenced FQNs for stub nodes
         Set<String> allReferencedFqns = new HashSet<>();
         for (JavaClassNode cls : classIndex.values()) {
             if (cls.getSuperClassFqn() != null) allReferencedFqns.add(cls.getSuperClassFqn());
@@ -99,6 +101,7 @@ public class JavaIndexingService {
                 m.getParameters().forEach(p -> allReferencedFqns.add(p.typeFqn()));
                 allReferencedFqns.addAll(m.getExceptionFqns());
                 allReferencedFqns.addAll(m.getAnnotationFqns());
+                allReferencedFqns.addAll(m.getInstantiates());
             }
             for (JavaFieldNode f : cls.getFields()) {
                 if (f.getTypeFqn() != null) allReferencedFqns.add(f.getTypeFqn());
@@ -106,7 +109,7 @@ public class JavaIndexingService {
             }
         }
 
-        // Phase 1: merge all JavaClass nodes (resolved + stubs)
+        // Phase 1: merge JavaClass nodes (resolved + stubs)
         List<Map<String, Object>> classRows = new ArrayList<>();
         for (JavaClassNode cls : classIndex.values()) {
             classRows.add(Map.of(
@@ -141,22 +144,18 @@ public class JavaIndexingService {
                 ON MATCH SET  n.simpleName = c.simpleName, n.kind = c.kind,
                               n.sourceCode = c.sourceCode, n.filePath = c.filePath,
                               n.resolved = CASE WHEN c.resolved THEN true ELSE n.resolved END
-                """).bindAll(Map.of("classes", classRows)).run();
+                """).in(database).bindAll(Map.of("classes", classRows)).run();
         }
 
-        // Phase 2: merge JavaPackage nodes + IN_PACKAGE
+        // Phase 2: JavaPackage nodes + IN_PACKAGE
         Set<String> packages = new HashSet<>();
         classIndex.values().stream()
-            .map(c -> {
-                String fqn = c.getFullyQualifiedName();
-                int dot = fqn.lastIndexOf('.');
-                return dot > 0 ? fqn.substring(0, dot) : null;
-            })
+            .map(c -> { String fqn = c.getFullyQualifiedName(); int dot = fqn.lastIndexOf('.'); return dot > 0 ? fqn.substring(0, dot) : null; })
             .filter(Objects::nonNull)
             .forEach(packages::add);
         if (!packages.isEmpty()) {
             neo4jClient.query("UNWIND $names AS name MERGE (:JavaPackage {name: name})")
-                .bindAll(Map.of("names", packages.stream().toList())).run();
+                .in(database).bindAll(Map.of("names", packages.stream().toList())).run();
             for (JavaClassNode cls : classIndex.values()) {
                 String fqn = cls.getFullyQualifiedName();
                 int dot = fqn.lastIndexOf('.');
@@ -165,27 +164,35 @@ public class JavaIndexingService {
                         MATCH (c:JavaClass {fullyQualifiedName: $fqn})
                         MATCH (p:JavaPackage {name: $pkg})
                         MERGE (c)-[:IN_PACKAGE]->(p)
-                        """).bindAll(Map.of("fqn", fqn, "pkg", fqn.substring(0, dot))).run();
+                        """).in(database).bindAll(Map.of("fqn", fqn, "pkg", fqn.substring(0, dot))).run();
                 }
             }
         }
 
-        // Phase 3: merge JavaMethod and JavaField nodes + HAS_METHOD, HAS_FIELD
+        // Phase 3: JavaMethod + JavaField nodes + HAS_METHOD, HAS_FIELD
         for (JavaClassNode cls : classIndex.values()) {
             if (!cls.getMethods().isEmpty()) {
                 List<Map<String, Object>> methodRows = cls.getMethods().stream()
-                    .map(m -> Map.<String, Object>of(
-                        "id", m.getId(), "name", m.getName(),
-                        "signature", m.getSignature(),
-                        "modifiers", Objects.requireNonNullElse(m.getModifiers(), ""),
-                        "sourceCode", Objects.requireNonNullElse(m.getSourceCode(), "")
-                    )).toList();
+                    .map(m -> {
+                        Map<String, Object> row = new HashMap<>();
+                        row.put("id", m.getId());
+                        row.put("name", m.getName());
+                        row.put("signature", m.getSignature());
+                        row.put("modifiers", Objects.requireNonNullElse(m.getModifiers(), ""));
+                        row.put("sourceCode", Objects.requireNonNullElse(m.getSourceCode(), ""));
+                        row.put("synthetic", m.isSynthetic());
+                        row.put("generatedBy", Objects.requireNonNullElse(m.getGeneratedBy(), ""));
+                        row.put("proxyBehaviors", m.getProxyBehaviors());
+                        return row;
+                    }).toList();
                 neo4jClient.query("""
                     UNWIND $methods AS m
                     MERGE (n:JavaMethod {id: m.id})
                     SET n.name = m.name, n.signature = m.signature,
-                        n.modifiers = m.modifiers, n.sourceCode = m.sourceCode
-                    """).bindAll(Map.of("methods", methodRows)).run();
+                        n.modifiers = m.modifiers, n.sourceCode = m.sourceCode,
+                        n.synthetic = m.synthetic, n.generatedBy = m.generatedBy,
+                        n.proxyBehaviors = m.proxyBehaviors
+                    """).in(database).bindAll(Map.of("methods", methodRows)).run();
 
                 List<String> methodIds = cls.getMethods().stream().map(JavaMethodNode::getId).toList();
                 neo4jClient.query("""
@@ -193,21 +200,26 @@ public class JavaIndexingService {
                     UNWIND $ids AS id
                     MATCH (m:JavaMethod {id: id})
                     MERGE (c)-[:HAS_METHOD]->(m)
-                    """).bindAll(Map.of("classFqn", cls.getFullyQualifiedName(), "ids", methodIds)).run();
+                    """).in(database).bindAll(Map.of("classFqn", cls.getFullyQualifiedName(), "ids", methodIds)).run();
             }
 
             if (!cls.getFields().isEmpty()) {
                 List<Map<String, Object>> fieldRows = cls.getFields().stream()
-                    .map(f -> Map.<String, Object>of(
-                        "id", f.getId(), "name", f.getName(),
-                        "typeFqn", Objects.requireNonNullElse(f.getTypeFqn(), ""),
-                        "modifiers", Objects.requireNonNullElse(f.getModifiers(), "")
-                    )).toList();
+                    .map(f -> {
+                        Map<String, Object> row = new HashMap<>();
+                        row.put("id", f.getId());
+                        row.put("name", f.getName());
+                        row.put("typeFqn", Objects.requireNonNullElse(f.getTypeFqn(), ""));
+                        row.put("modifiers", Objects.requireNonNullElse(f.getModifiers(), ""));
+                        row.put("lazyProxy", f.isLazyProxy());
+                        return row;
+                    }).toList();
                 neo4jClient.query("""
                     UNWIND $fields AS f
                     MERGE (n:JavaField {id: f.id})
-                    SET n.name = f.name, n.typeFqn = f.typeFqn, n.modifiers = f.modifiers
-                    """).bindAll(Map.of("fields", fieldRows)).run();
+                    SET n.name = f.name, n.typeFqn = f.typeFqn, n.modifiers = f.modifiers,
+                        n.lazyProxy = f.lazyProxy
+                    """).in(database).bindAll(Map.of("fields", fieldRows)).run();
 
                 List<String> fieldIds = cls.getFields().stream().map(JavaFieldNode::getId).toList();
                 neo4jClient.query("""
@@ -215,7 +227,7 @@ public class JavaIndexingService {
                     UNWIND $ids AS id
                     MATCH (f:JavaField {id: id})
                     MERGE (c)-[:HAS_FIELD]->(f)
-                    """).bindAll(Map.of("classFqn", cls.getFullyQualifiedName(), "ids", fieldIds)).run();
+                    """).in(database).bindAll(Map.of("classFqn", cls.getFullyQualifiedName(), "ids", fieldIds)).run();
             }
         }
 
@@ -228,7 +240,7 @@ public class JavaIndexingService {
                     MATCH (c:JavaClass {fullyQualifiedName: $from})
                     MATCH (s:JavaClass {fullyQualifiedName: $to})
                     MERGE (c)-[:EXTENDS]->(s)
-                    """).bindAll(Map.of("from", classFqn, "to", cls.getSuperClassFqn())).run();
+                    """).in(database).bindAll(Map.of("from", classFqn, "to", cls.getSuperClassFqn())).run();
             }
 
             for (String ifaceFqn : cls.getInterfaceFqns()) {
@@ -236,7 +248,7 @@ public class JavaIndexingService {
                     MATCH (c:JavaClass {fullyQualifiedName: $from})
                     MATCH (i:JavaClass {fullyQualifiedName: $to})
                     MERGE (c)-[:IMPLEMENTS]->(i)
-                    """).bindAll(Map.of("from", classFqn, "to", ifaceFqn)).run();
+                    """).in(database).bindAll(Map.of("from", classFqn, "to", ifaceFqn)).run();
             }
 
             for (String annotFqn : cls.getAnnotationFqns()) {
@@ -244,27 +256,26 @@ public class JavaIndexingService {
                     MATCH (c:JavaClass {fullyQualifiedName: $from})
                     MATCH (a:JavaClass {fullyQualifiedName: $to})
                     MERGE (c)-[:ANNOTATED_WITH]->(a)
-                    """).bindAll(Map.of("from", classFqn, "to", annotFqn)).run();
+                    """).in(database).bindAll(Map.of("from", classFqn, "to", annotFqn)).run();
             }
 
-            // ANNOTATED_WITH for methods
             for (JavaMethodNode method : cls.getMethods()) {
                 for (String annotFqn : method.getAnnotationFqns()) {
                     neo4jClient.query("""
                         MATCH (m:JavaMethod {id: $methodId})
                         MATCH (a:JavaClass {fullyQualifiedName: $to})
                         MERGE (m)-[:ANNOTATED_WITH]->(a)
-                        """).bindAll(Map.of("methodId", method.getId(), "to", annotFqn)).run();
+                        """).in(database).bindAll(Map.of("methodId", method.getId(), "to", annotFqn)).run();
                 }
             }
-            // ANNOTATED_WITH for fields
+
             for (JavaFieldNode field : cls.getFields()) {
                 for (String annotFqn : field.getAnnotationFqns()) {
                     neo4jClient.query("""
                         MATCH (f:JavaField {id: $fieldId})
                         MATCH (a:JavaClass {fullyQualifiedName: $to})
                         MERGE (f)-[:ANNOTATED_WITH]->(a)
-                        """).bindAll(Map.of("fieldId", field.getId(), "to", annotFqn)).run();
+                        """).in(database).bindAll(Map.of("fieldId", field.getId(), "to", annotFqn)).run();
                 }
             }
 
@@ -274,15 +285,15 @@ public class JavaIndexingService {
                         MATCH (m:JavaMethod {id: $methodId})
                         MATCH (t:JavaClass {fullyQualifiedName: $typeFqn})
                         MERGE (m)-[:RETURNS]->(t)
-                        """).bindAll(Map.of("methodId", method.getId(),
-                                            "typeFqn", method.getReturnTypeFqn())).run();
+                        """).in(database).bindAll(Map.of("methodId", method.getId(),
+                                                          "typeFqn", method.getReturnTypeFqn())).run();
                 }
                 for (JavaMethodNode.ParameterRef param : method.getParameters()) {
                     neo4jClient.query("""
                         MATCH (m:JavaMethod {id: $methodId})
                         MATCH (t:JavaClass {fullyQualifiedName: $typeFqn})
                         MERGE (m)-[:ACCEPTS {paramName: $paramName, position: $position}]->(t)
-                        """).bindAll(Map.of(
+                        """).in(database).bindAll(Map.of(
                             "methodId", method.getId(),
                             "typeFqn", param.typeFqn(),
                             "paramName", param.paramName(),
@@ -293,7 +304,7 @@ public class JavaIndexingService {
                         MATCH (m:JavaMethod {id: $methodId})
                         MATCH (t:JavaClass {fullyQualifiedName: $typeFqn})
                         MERGE (m)-[:THROWS]->(t)
-                        """).bindAll(Map.of("methodId", method.getId(), "typeFqn", exFqn)).run();
+                        """).in(database).bindAll(Map.of("methodId", method.getId(), "typeFqn", exFqn)).run();
                 }
             }
 
@@ -303,14 +314,13 @@ public class JavaIndexingService {
                         MATCH (f:JavaField {id: $fieldId})
                         MATCH (t:JavaClass {fullyQualifiedName: $typeFqn})
                         MERGE (f)-[:USES_TYPE]->(t)
-                        """).bindAll(Map.of("fieldId", field.getId(),
-                                            "typeFqn", field.getTypeFqn())).run();
+                        """).in(database).bindAll(Map.of("fieldId", field.getId(),
+                                                          "typeFqn", field.getTypeFqn())).run();
                 }
             }
         }
 
         // Phase 5: CALLS relationships (best-effort)
-        // Build lookup: classFqn -> (methodName -> List<methodId>)
         Map<String, Map<String, List<String>>> methodLookup = new HashMap<>();
         for (JavaClassNode cls : classIndex.values()) {
             Map<String, List<String>> byName = new HashMap<>();
@@ -339,9 +349,23 @@ public class JavaIndexingService {
                             MATCH (caller:JavaMethod {id: $callerId})
                             MATCH (callee:JavaMethod {id: $calleeId})
                             MERGE (caller)-[:CALLS]->(callee)
-                            """).bindAll(Map.of("callerId", method.getId(),
-                                                "calleeId", targetId)).run();
+                            """).in(database).bindAll(Map.of("callerId", method.getId(),
+                                                              "calleeId", targetId)).run();
                     }
+                }
+            }
+        }
+
+        // Phase 6: INSTANTIATES relationships
+        for (JavaClassNode cls : classIndex.values()) {
+            for (JavaMethodNode method : cls.getMethods()) {
+                for (String targetFqn : method.getInstantiates()) {
+                    neo4jClient.query("""
+                        MATCH (m:JavaMethod {id: $methodId})
+                        MATCH (t:JavaClass {fullyQualifiedName: $typeFqn})
+                        MERGE (m)-[:INSTANTIATES]->(t)
+                        """).in(database).bindAll(Map.of("methodId", method.getId(),
+                                                          "typeFqn", targetFqn)).run();
                 }
             }
         }
@@ -369,8 +393,39 @@ public class JavaIndexingService {
         return candidates.stream().filter(p -> Files.isDirectory(p)).toList();
     }
 
+    static List<Path> detectJarFiles(String rootPath, List<String> extraPaths) {
+        List<Path> result = new ArrayList<>();
+        Path root = Paths.get(rootPath);
+
+        for (String subdir : List.of("lib", "libs", "build/libs")) {
+            Path dir = root.resolve(subdir);
+            if (Files.isDirectory(dir)) {
+                try (Stream<Path> walk = Files.walk(dir)) {
+                    walk.filter(p -> p.toString().endsWith(".jar")).forEach(result::add);
+                } catch (Exception e) {
+                    log.warn("Could not scan JAR directory {}: {}", dir, e.getMessage());
+                }
+            }
+        }
+
+        for (String extra : extraPaths) {
+            Path p = Paths.get(extra);
+            if (Files.isRegularFile(p) && p.toString().endsWith(".jar")) {
+                result.add(p);
+            } else if (Files.isDirectory(p)) {
+                try (Stream<Path> walk = Files.walk(p)) {
+                    walk.filter(f -> f.toString().endsWith(".jar")).forEach(result::add);
+                } catch (Exception e) {
+                    log.warn("Could not scan extra JAR directory {}: {}", p, e.getMessage());
+                }
+            }
+        }
+
+        return result;
+    }
+
     static TypeSolver buildTypeSolver(List<Path> sourceRoots, List<Path> classDirs,
-                                      ClassLoader parentLoader) {
+                                       List<Path> jarFiles, ClassLoader parentLoader) {
         CombinedTypeSolver solver = new CombinedTypeSolver();
         solver.add(new ReflectionTypeSolver(false));
         for (Path sourceRoot : sourceRoots) {
@@ -383,6 +438,13 @@ public class JavaIndexingService {
                 solver.add(new ClassLoaderTypeSolver(loader));
             } catch (Exception e) {
                 log.warn("Could not add class directory {}: {}", classDir, e.getMessage());
+            }
+        }
+        for (Path jar : jarFiles) {
+            try {
+                solver.add(new JarTypeSolver(jar));
+            } catch (Exception e) {
+                log.warn("Could not add JAR {}: {}", jar, e.getMessage());
             }
         }
         return solver;

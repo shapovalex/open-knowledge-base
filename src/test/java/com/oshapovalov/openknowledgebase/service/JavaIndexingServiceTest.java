@@ -55,4 +55,32 @@ class JavaIndexingServiceTest {
 
         assertThat(dirs).isEmpty();
     }
+
+    @Test
+    void detectJarFiles_libDir_findsJars(@TempDir Path dir) throws Exception {
+        Path libDir = dir.resolve("lib");
+        Files.createDirectories(libDir);
+        Files.createFile(libDir.resolve("commons.jar"));
+        Files.createFile(libDir.resolve("guava.jar"));
+
+        List<Path> jars = JavaIndexingService.detectJarFiles(dir.toString(), List.of());
+
+        assertThat(jars).hasSize(2);
+        assertThat(jars).anyMatch(p -> p.getFileName().toString().equals("commons.jar"));
+    }
+
+    @Test
+    void detectJarFiles_extraPathToJar_includesIt(@TempDir Path dir) throws Exception {
+        Path jar = dir.resolve("extra.jar");
+        Files.createFile(jar);
+
+        List<Path> jars = JavaIndexingService.detectJarFiles(dir.toString(), List.of(jar.toString()));
+
+        assertThat(jars).contains(jar);
+    }
+
+    @Test
+    void detectJarFiles_noJars_returnsEmpty(@TempDir Path dir) {
+        assertThat(JavaIndexingService.detectJarFiles(dir.toString(), List.of())).isEmpty();
+    }
 }
