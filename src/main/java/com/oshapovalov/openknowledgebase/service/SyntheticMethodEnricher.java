@@ -25,8 +25,7 @@ public class SyntheticMethodEnricher {
      * Cross-class enrichment: Hibernate lazy-proxy field marking.
      * Requires the full class index — call once after all classes are parsed.
      */
-    public void enrichHibernateFields(Collection<JavaClassNode> allClasses,
-                                       Map<String, JavaClassNode> classIndex) {
+    public void enrichHibernateFields(Collection<JavaClassNode> allClasses) {
         Set<String> entityFqns = allClasses.stream()
             .filter(cls -> hasAnnotation(cls.getAnnotationFqns(), "Entity"))
             .map(JavaClassNode::getFullyQualifiedName)
@@ -45,9 +44,7 @@ public class SyntheticMethodEnricher {
      */
     public void enrichAll(Collection<JavaClassNode> classes) {
         classes.forEach(this::enrich);
-        Map<String, JavaClassNode> index = classes.stream()
-            .collect(Collectors.toMap(JavaClassNode::getFullyQualifiedName, c -> c, (a, b) -> a));
-        enrichHibernateFields(classes, index);
+        enrichHibernateFields(classes);
     }
 
     // ── Lombok ────────────────────────────────────────────────────────────────
