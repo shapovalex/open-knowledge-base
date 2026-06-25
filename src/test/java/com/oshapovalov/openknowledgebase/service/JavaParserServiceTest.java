@@ -230,6 +230,31 @@ class JavaParserServiceTest {
     }
 
     @Test
+    void parseFile_fieldMethodCall_fallbackResolvesFieldTypeFqn(@TempDir Path dir) throws Exception {
+        // No symbol solver → triggers fallback. Verifies the fallback uses the field's declared
+        // type rather than treating the variable name as a class name.
+        File file = writeJava(dir, "Dispatcher.java", """
+            package com.example;
+            import com.other.Worker;
+            public class Dispatcher {
+                private Worker worker;
+                public void dispatch(String msg) {
+                    worker.doWork(msg);
+                }
+            }
+            """);
+
+        JavaClassNode cls = service.parseFile(file, new JavaParser()).get(0);
+        JavaMethodNode dispatchMethod = cls.getMethods().stream()
+            .filter(m -> m.getName().equals("dispatch"))
+            .findFirst().orElseThrow();
+
+        assertThat(dispatchMethod.getCalls())
+            .anyMatch(c -> "doWork".equals(c.methodName())
+                        && "com.other.Worker".equals(c.targetClassFqn()));
+    }
+
+    @Test
     void parseFile_methodCreatesObject_capturedInInstantiates(@TempDir Path dir) throws Exception {
         File file = writeJava(dir, "Factory.java", """
             package com.example;

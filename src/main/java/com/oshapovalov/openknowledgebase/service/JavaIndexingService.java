@@ -44,38 +44,53 @@ public class JavaIndexingService {
         try {
             List<File> javaFiles = collectJavaFiles(path);
             taskRegistry.setFilesFound(taskId, javaFiles.size());
+            log.info("[task={}] Found {} Java files in {}", taskId, javaFiles.size(), path);
 
             List<Path> sourceRoots = detectSourceRoots(path);
             List<Path> classDirs   = detectClassDirectories(path);
             List<Path> jarFiles    = detectJarFiles(path, classpathJars);
+            log.info("[task={}] TypeSolver: {} source roots, {} class dirs, {} jars",
+                taskId, sourceRoots.size(), classDirs.size(), jarFiles.size());
             TypeSolver typeSolver  = buildTypeSolver(sourceRoots, classDirs, jarFiles, getClass().getClassLoader());
             ParserConfiguration parserConfig = new ParserConfiguration()
                 .setSymbolResolver(new JavaSymbolSolver(typeSolver));
             JavaParser parser = new JavaParser(parserConfig);
 
             Map<String, JavaClassNode> classIndex = new LinkedHashMap<>();
-            for (File file : javaFiles) {
+            int total = javaFiles.size();
+            for (int i = 0; i < total; i++) {
+                File file = javaFiles.get(i);
+                log.info("[task={}] Parsing [{}/{}] {}", taskId, i + 1, total, file.getName());
                 try {
                     List<JavaClassNode> parsed = javaParserService.parseFile(file, parser);
                     for (JavaClassNode cls : parsed) {
                         classIndex.put(cls.getFullyQualifiedName(), cls);
                     }
                     taskRegistry.incrementFilesProcessed(taskId);
-                } catch (Exception e) {
-                    log.warn("Failed to parse {}: {}", file.getName(), e.getMessage());
-                    taskRegistry.addError(taskId, file.getName(), e.getMessage());
+                } catch (Throwable e) {
+                    log.warn("[task={}] Failed to parse {} ({}): {}", taskId, file.getName(), e.getClass().getSimpleName(), e.getMessage());
+                    taskRegistry.addError(taskId, file.getName(), e.getClass().getSimpleName() + ": " + e.getMessage());
                 }
             }
 
+            log.info("[task={}] Parsing complete: {} classes from {} files ({} errors)",
+                taskId, classIndex.size(), total,
+                taskRegistry.getTask(taskId).map(t -> t.errors().size()).orElse(0));
+
+            log.info("[task={}] Starting enrichment for {} classes", taskId, classIndex.size());
+            long enrichStart = System.currentTimeMillis();
             syntheticMethodEnricher.enrichAll(classIndex.values());
-            writeToNeo4j(classIndex, database);
+            log.info("[task={}] Enrichment done in {}ms. Writing to Neo4j database '{}'",
+                taskId, System.currentTimeMillis() - enrichStart, database);
+
+            writeToNeo4j(classIndex, database, taskId);
 
             TaskStatusEnum finalStatus = classIndex.isEmpty() && !javaFiles.isEmpty()
                 ? TaskStatusEnum.FAILED : TaskStatusEnum.COMPLETED;
             taskRegistry.updateStatus(taskId, finalStatus);
 
-        } catch (Exception e) {
-            log.error("Indexing failed for task {}", taskId, e);
+        } catch (Throwable e) {
+            log.error("[task={}] Indexing failed: {}", taskId, e.getMessage(), e);
             taskRegistry.addError(taskId, "N/A", e.getMessage());
             taskRegistry.updateStatus(taskId, TaskStatusEnum.FAILED);
         }
@@ -89,7 +104,10 @@ public class JavaIndexingService {
         }
     }
 
-    private void writeToNeo4j(Map<String, JavaClassNode> classIndex, String database) {
+    private void writeToNeo4j(Map<String, JavaClassNode> classIndex, String database, String taskId) {
+        long t0 = System.currentTimeMillis();
+        log.info("[task={}][Neo4j] Starting write: {} classes to database '{}'", taskId, classIndex.size(), database);
+
         // Collect all referenced FQNs for stub nodes
         Set<String> allReferencedFqns = new HashSet<>();
         for (JavaClassNode cls : classIndex.values()) {
@@ -110,6 +128,9 @@ public class JavaIndexingService {
         }
 
         // Phase 1: merge JavaClass nodes (resolved + stubs)
+        log.info("[task={}][Neo4j] Phase 1: merging class nodes ({} resolved + {} stubs)",
+            taskId, classIndex.size(), allReferencedFqns.stream().filter(fqn -> !classIndex.containsKey(fqn)).count());
+        long t1 = System.currentTimeMillis();
         List<Map<String, Object>> classRows = new ArrayList<>();
         for (JavaClassNode cls : classIndex.values()) {
             classRows.add(Map.of(
@@ -147,7 +168,10 @@ public class JavaIndexingService {
                 """).in(database).bindAll(Map.of("classes", classRows)).run();
         }
 
+        log.info("[task={}][Neo4j] Phase 1 done in {}ms", taskId, System.currentTimeMillis() - t1);
+
         // Phase 2: JavaPackage nodes + IN_PACKAGE
+        long t2 = System.currentTimeMillis();
         Set<String> packages = new HashSet<>();
         classIndex.values().stream()
             .map(c -> { String fqn = c.getFullyQualifiedName(); int dot = fqn.lastIndexOf('.'); return dot > 0 ? fqn.substring(0, dot) : null; })
@@ -169,7 +193,11 @@ public class JavaIndexingService {
             }
         }
 
+        log.info("[task={}][Neo4j] Phase 2 done in {}ms ({} packages)", taskId, System.currentTimeMillis() - t2, packages.size());
+
         // Phase 3: JavaMethod + JavaField nodes + HAS_METHOD, HAS_FIELD
+        long t3 = System.currentTimeMillis();
+        log.info("[task={}][Neo4j] Phase 3: writing method/field nodes for {} classes", taskId, classIndex.size());
         for (JavaClassNode cls : classIndex.values()) {
             if (!cls.getMethods().isEmpty()) {
                 List<Map<String, Object>> methodRows = cls.getMethods().stream()
@@ -231,7 +259,11 @@ public class JavaIndexingService {
             }
         }
 
+        log.info("[task={}][Neo4j] Phase 3 done in {}ms", taskId, System.currentTimeMillis() - t3);
+
         // Phase 4: cross-class relationships
+        long t4 = System.currentTimeMillis();
+        log.info("[task={}][Neo4j] Phase 4: writing cross-class relationships for {} classes", taskId, classIndex.size());
         for (JavaClassNode cls : classIndex.values()) {
             String classFqn = cls.getFullyQualifiedName();
 
@@ -320,7 +352,11 @@ public class JavaIndexingService {
             }
         }
 
+        log.info("[task={}][Neo4j] Phase 4 done in {}ms", taskId, System.currentTimeMillis() - t4);
+
         // Phase 5: CALLS relationships (best-effort)
+        long t5 = System.currentTimeMillis();
+        log.info("[task={}][Neo4j] Phase 5: writing CALLS relationships", taskId);
         Map<String, Map<String, List<String>>> methodLookup = new HashMap<>();
         for (JavaClassNode cls : classIndex.values()) {
             Map<String, List<String>> byName = new HashMap<>();
@@ -356,7 +392,11 @@ public class JavaIndexingService {
             }
         }
 
+        log.info("[task={}][Neo4j] Phase 5 done in {}ms", taskId, System.currentTimeMillis() - t5);
+
         // Phase 6: INSTANTIATES relationships
+        long t6 = System.currentTimeMillis();
+        log.info("[task={}][Neo4j] Phase 6: writing INSTANTIATES relationships", taskId);
         for (JavaClassNode cls : classIndex.values()) {
             for (JavaMethodNode method : cls.getMethods()) {
                 for (String targetFqn : method.getInstantiates()) {
@@ -369,6 +409,8 @@ public class JavaIndexingService {
                 }
             }
         }
+        log.info("[task={}][Neo4j] Phase 6 done in {}ms. Total write: {}ms",
+            taskId, System.currentTimeMillis() - t6, System.currentTimeMillis() - t0);
     }
 
     static List<Path> detectSourceRoots(String rootPath) {

@@ -158,7 +158,18 @@ public class JavaParserService {
                     call.getScope().map(Object::toString).orElse("this"),
                     call.getNameAsString(), e.getMessage());
                 String scopeFqn = call.getScope()
-                    .map(scope -> resolveType(scope.toString(), importMap, packageName))
+                    .map(scope -> {
+                        String scopeStr = scope.toString();
+                        Optional<String> fieldFqn = decl.findAncestor(ClassOrInterfaceDeclaration.class)
+                            .stream()
+                            .flatMap(cls -> cls.getFields().stream())
+                            .flatMap(f -> f.getVariables().stream()
+                                .filter(v -> v.getNameAsString().equals(scopeStr))
+                                .map(v -> resolveTypeName(f.getElementType(), importMap, packageName)))
+                            .filter(Objects::nonNull)
+                            .findFirst();
+                        return fieldFqn.orElseGet(() -> resolveType(scopeStr, importMap, packageName));
+                    })
                     .orElse("this");
                 node.getCalls().add(new JavaMethodNode.MethodCall(scopeFqn, call.getNameAsString()));
             }

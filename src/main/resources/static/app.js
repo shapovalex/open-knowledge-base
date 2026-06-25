@@ -98,5 +98,31 @@ function escHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+document.getElementById('clean-btn').addEventListener('click', async () => {
+  const db  = document.getElementById('clean-db-input').value.trim() || 'neo4j';
+  const msg = document.getElementById('clean-msg');
+  msg.textContent = '';
+
+  if (!confirm(`Delete all nodes and relationships in database "${db}"?`)) return;
+
+  const btn = document.getElementById('clean-btn');
+  btn.disabled = true;
+  try {
+    const res = await fetch(`/api/database/${encodeURIComponent(db)}`, { method: 'DELETE' });
+    if (res.ok) {
+      msg.style.color = '#155724';
+      msg.textContent = `Database "${db}" cleaned.`;
+    } else {
+      msg.style.color = '#a00';
+      msg.textContent = `Error ${res.status}`;
+    }
+  } catch (e) {
+    msg.style.color = '#a00';
+    msg.textContent = 'Request failed: ' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 // initial load
 refreshTasks();

@@ -11,6 +11,8 @@
     input[type=text] { flex: 1; padding: 8px 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.95rem; }
     button { padding: 8px 16px; background: #0066cc; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 0.95rem; }
     button:disabled { background: #aaa; cursor: not-allowed; }
+    button.danger { background: #cc2200; }
+    button.danger:hover:not(:disabled) { background: #aa1a00; }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.9rem; }
     th { text-align: left; padding: 8px; background: #f0f0f0; border-bottom: 2px solid #ccc; }
     td { padding: 8px; border-bottom: 1px solid #eee; vertical-align: top; }
@@ -34,6 +36,13 @@
     <button id="index-btn">Index Java Sources</button>
   </div>
   <div id="error-msg"></div>
+
+  <h2>Manage Database</h2>
+  <div class="form-row">
+    <input type="text" id="clean-db-input" placeholder="neo4j (default)" style="max-width: 220px" />
+    <button id="clean-btn" class="danger">Clean Database</button>
+  </div>
+  <div id="clean-msg"></div>
 
   <h2>Task Tracker</h2>
   <div id="task-table-container"><p class="no-tasks">No tasks yet.</p></div>
