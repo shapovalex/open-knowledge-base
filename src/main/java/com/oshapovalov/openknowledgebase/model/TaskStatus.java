@@ -13,6 +13,12 @@ public record TaskStatus(
     Instant updatedAt,
     int filesFound,
     int filesProcessed,
+    int classesFound,
+    int classesProcessed,
+    int methodsFound,
+    int methodsProcessed,
+    int fieldsFound,
+    int fieldsProcessed,
     List<TaskError> errors
 ) {
     public record TaskError(String file, String message) {}

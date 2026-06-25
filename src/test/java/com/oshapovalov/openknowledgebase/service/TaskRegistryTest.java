@@ -86,4 +86,47 @@ class TaskRegistryTest {
         String id = registry.createTask("JAVA_INDEXING", "/path");
         assertThat(registry.getTask(id).get().database()).isEqualTo("neo4j");
     }
+
+    @Test
+    void setClassesFound_updatesCount() {
+        String id = registry.createTask("ENRICHMENT", "/na");
+        registry.setClassesFound(id, 7);
+        assertThat(registry.getTask(id).get().classesFound()).isEqualTo(7);
+    }
+
+    @Test
+    void incrementClassesProcessed_incrementsEachCall() {
+        String id = registry.createTask("ENRICHMENT", "/na");
+        registry.incrementClassesProcessed(id);
+        registry.incrementClassesProcessed(id);
+        assertThat(registry.getTask(id).get().classesProcessed()).isEqualTo(2);
+    }
+
+    @Test
+    void setMethodsFound_updatesCount() {
+        String id = registry.createTask("ENRICHMENT", "/na");
+        registry.setMethodsFound(id, 3);
+        assertThat(registry.getTask(id).get().methodsFound()).isEqualTo(3);
+    }
+
+    @Test
+    void incrementMethodsProcessed_incrementsEachCall() {
+        String id = registry.createTask("ENRICHMENT", "/na");
+        registry.incrementMethodsProcessed(id);
+        assertThat(registry.getTask(id).get().methodsProcessed()).isEqualTo(1);
+    }
+
+    @Test
+    void setFieldsFound_updatesCount() {
+        String id = registry.createTask("ENRICHMENT", "/na");
+        registry.setFieldsFound(id, 5);
+        assertThat(registry.getTask(id).get().fieldsFound()).isEqualTo(5);
+    }
+
+    @Test
+    void incrementFieldsProcessed_incrementsEachCall() {
+        String id = registry.createTask("ENRICHMENT", "/na");
+        registry.incrementFieldsProcessed(id);
+        assertThat(registry.getTask(id).get().fieldsProcessed()).isEqualTo(1);
+    }
 }

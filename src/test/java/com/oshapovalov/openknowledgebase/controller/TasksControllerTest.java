@@ -24,7 +24,7 @@ class TasksControllerTest {
     void getTasks_returnsAllTasks() throws Exception {
         when(taskRegistry.getAllTasks()).thenReturn(List.of(
             new TaskStatus("id-1", "JAVA_INDEXING", TaskStatusEnum.COMPLETED, "/path",
-                "neo4j", Instant.now(), Instant.now(), 10, 10, List.of())
+                "neo4j", Instant.now(), Instant.now(), 10, 10, 0, 0, 0, 0, 0, 0, List.of())
         ));
         mockMvc.perform(get("/api/tasks"))
             .andExpect(status().isOk())
@@ -37,7 +37,7 @@ class TasksControllerTest {
     void getTaskById_knownId_returnsTask() throws Exception {
         when(taskRegistry.getTask("id-1")).thenReturn(Optional.of(
             new TaskStatus("id-1", "JAVA_INDEXING", TaskStatusEnum.RUNNING, "/path",
-                "neo4j", Instant.now(), Instant.now(), 5, 2, List.of())
+                "neo4j", Instant.now(), Instant.now(), 5, 2, 0, 0, 0, 0, 0, 0, List.of())
         ));
         mockMvc.perform(get("/api/tasks/id-1"))
             .andExpect(status().isOk())

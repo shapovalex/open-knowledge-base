@@ -36,6 +36,30 @@ public class TaskRegistry {
         mutate(taskId, h -> { h.filesProcessed++; });
     }
 
+    public void setClassesFound(String taskId, int count) {
+        mutate(taskId, h -> { h.classesFound = count; });
+    }
+
+    public void incrementClassesProcessed(String taskId) {
+        mutate(taskId, h -> { h.classesProcessed++; });
+    }
+
+    public void setMethodsFound(String taskId, int count) {
+        mutate(taskId, h -> { h.methodsFound = count; });
+    }
+
+    public void incrementMethodsProcessed(String taskId) {
+        mutate(taskId, h -> { h.methodsProcessed++; });
+    }
+
+    public void setFieldsFound(String taskId, int count) {
+        mutate(taskId, h -> { h.fieldsFound = count; });
+    }
+
+    public void incrementFieldsProcessed(String taskId) {
+        mutate(taskId, h -> { h.fieldsProcessed++; });
+    }
+
     public void addError(String taskId, String file, String message) {
         mutate(taskId, h -> h.errors.add(new TaskError(file, message)));
     }
@@ -64,6 +88,9 @@ public class TaskRegistry {
         volatile Instant updatedAt = Instant.now();
         volatile TaskStatusEnum status = TaskStatusEnum.PENDING;
         volatile int filesFound, filesProcessed;
+        volatile int classesFound, classesProcessed;
+        volatile int methodsFound, methodsProcessed;
+        volatile int fieldsFound, fieldsProcessed;
         final List<TaskError> errors = Collections.synchronizedList(new ArrayList<>());
 
         Holder(String taskId, String type, String path, String database) {
@@ -76,7 +103,8 @@ public class TaskRegistry {
         TaskStatus snapshot() {
             return new TaskStatus(taskId, type, status, path, database,
                 createdAt, updatedAt, filesFound, filesProcessed,
-                List.copyOf(errors));
+                classesFound, classesProcessed, methodsFound, methodsProcessed,
+                fieldsFound, fieldsProcessed, List.copyOf(errors));
         }
     }
 }
