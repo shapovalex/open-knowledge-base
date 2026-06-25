@@ -6,6 +6,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Map;
 
 @RestController
@@ -23,6 +25,11 @@ public class JavaIndexingController {
     @PostMapping
     public ResponseEntity<Map<String, String>> startIndexing(
             @Valid @RequestBody IndexRequest request) {
+        Path resolved = Paths.get(request.path()).toAbsolutePath().normalize();
+        if (!resolved.toFile().exists() || !resolved.toFile().isDirectory()) {
+            return ResponseEntity.badRequest()
+                .body(Map.of("error", "Path does not exist or is not a directory"));
+        }
         String taskId = taskRegistry.createTask("JAVA_INDEXING", request.path());
         indexingService.indexAsync(taskId, request.path());
         return ResponseEntity.ok(Map.of("taskId", taskId, "status", "PENDING"));

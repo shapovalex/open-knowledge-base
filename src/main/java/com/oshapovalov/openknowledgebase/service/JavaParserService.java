@@ -54,8 +54,13 @@ public class JavaParserService {
         node.setSourceCode(decl.toString());
         node.setFilePath(file.getAbsolutePath());
 
-        decl.getExtendedTypes().forEach(t ->
-            node.setSuperClassFqn(resolveType(t.getNameAsString(), importMap, packageName)));
+        if (decl.isInterface()) {
+            decl.getExtendedTypes().forEach(t ->
+                node.getInterfaceFqns().add(resolveType(t.getNameAsString(), importMap, packageName)));
+        } else {
+            decl.getExtendedTypes().stream().findFirst().ifPresent(t ->
+                node.setSuperClassFqn(resolveType(t.getNameAsString(), importMap, packageName)));
+        }
         decl.getImplementedTypes().forEach(t ->
             node.getInterfaceFqns().add(resolveType(t.getNameAsString(), importMap, packageName)));
         decl.getAnnotations().forEach(a ->
@@ -191,7 +196,11 @@ public class JavaParserService {
 
     private String buildSignature(MethodDeclaration decl) {
         String params = decl.getParameters().stream()
-            .map(p -> p.getTypeAsString())
+            .map(p -> {
+                String typeName = p.getTypeAsString();
+                int genericStart = typeName.indexOf('<');
+                return genericStart >= 0 ? typeName.substring(0, genericStart) : typeName;
+            })
             .collect(Collectors.joining(","));
         return decl.getNameAsString() + "(" + params + ")";
     }

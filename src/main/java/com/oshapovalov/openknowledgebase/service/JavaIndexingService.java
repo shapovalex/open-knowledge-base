@@ -85,6 +85,7 @@ public class JavaIndexingService {
             }
             for (JavaFieldNode f : cls.getFields()) {
                 if (f.getTypeFqn() != null) allReferencedFqns.add(f.getTypeFqn());
+                allReferencedFqns.addAll(f.getAnnotationFqns());
             }
         }
 
@@ -227,6 +228,27 @@ public class JavaIndexingService {
                     MATCH (a:JavaClass {fullyQualifiedName: $to})
                     MERGE (c)-[:ANNOTATED_WITH]->(a)
                     """).bindAll(Map.of("from", classFqn, "to", annotFqn)).run();
+            }
+
+            // ANNOTATED_WITH for methods
+            for (JavaMethodNode method : cls.getMethods()) {
+                for (String annotFqn : method.getAnnotationFqns()) {
+                    neo4jClient.query("""
+                        MATCH (m:JavaMethod {id: $methodId})
+                        MATCH (a:JavaClass {fullyQualifiedName: $to})
+                        MERGE (m)-[:ANNOTATED_WITH]->(a)
+                        """).bindAll(Map.of("methodId", method.getId(), "to", annotFqn)).run();
+                }
+            }
+            // ANNOTATED_WITH for fields
+            for (JavaFieldNode field : cls.getFields()) {
+                for (String annotFqn : field.getAnnotationFqns()) {
+                    neo4jClient.query("""
+                        MATCH (f:JavaField {id: $fieldId})
+                        MATCH (a:JavaClass {fullyQualifiedName: $to})
+                        MERGE (f)-[:ANNOTATED_WITH]->(a)
+                        """).bindAll(Map.of("fieldId", field.getId(), "to", annotFqn)).run();
+                }
             }
 
             for (JavaMethodNode method : cls.getMethods()) {
