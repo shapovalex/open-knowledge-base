@@ -1,6 +1,13 @@
 package com.oshapovalov.openknowledgebase.service;
 
 import com.github.javaparser.JavaParser;
+import com.github.javaparser.ParserConfiguration;
+import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.symbolsolver.JavaSymbolSolver;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ClassLoaderTypeSolver;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.oshapovalov.openknowledgebase.model.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -8,6 +15,8 @@ import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import java.io.File;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.*;
 import java.util.*;
 import java.util.stream.Stream;
@@ -329,5 +338,46 @@ public class JavaIndexingService {
                 }
             }
         }
+    }
+
+    static List<Path> detectSourceRoots(String rootPath) {
+        Path root = Paths.get(rootPath);
+        List<Path> candidates = List.of(
+            root.resolve("src/main/java"),
+            root.resolve("src/test/java"),
+            root
+        );
+        return candidates.stream().filter(p -> Files.isDirectory(p)).toList();
+    }
+
+    static List<Path> detectClassDirectories(String rootPath) {
+        Path root = Paths.get(rootPath);
+        List<Path> candidates = List.of(
+            root.resolve("build/classes/java/main"),
+            root.resolve("build/classes/java/test"),
+            root.resolve("target/classes"),
+            root.resolve("target/test-classes"),
+            root.resolve("out/production/classes")
+        );
+        return candidates.stream().filter(p -> Files.isDirectory(p)).toList();
+    }
+
+    static TypeSolver buildTypeSolver(List<Path> sourceRoots, List<Path> classDirs,
+                                      ClassLoader parentLoader) {
+        CombinedTypeSolver solver = new CombinedTypeSolver();
+        solver.add(new ReflectionTypeSolver(false));
+        for (Path sourceRoot : sourceRoots) {
+            solver.add(new JavaParserTypeSolver(sourceRoot));
+        }
+        for (Path classDir : classDirs) {
+            try {
+                URL url = classDir.toUri().toURL();
+                URLClassLoader loader = new URLClassLoader(new URL[]{url}, parentLoader);
+                solver.add(new ClassLoaderTypeSolver(loader));
+            } catch (Exception e) {
+                log.warn("Could not add class directory {}: {}", classDir, e.getMessage());
+            }
+        }
+        return solver;
     }
 }
