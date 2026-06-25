@@ -6,7 +6,9 @@ import com.oshapovalov.openknowledgebase.model.JavaMethodNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class SyntheticMethodEnricherTest {
@@ -139,6 +141,101 @@ class SyntheticMethodEnricherTest {
 
         assertThat(methodNames(cls)).contains("getEmail");
         assertThat(methodNames(cls)).doesNotContain("getSecret");
+    }
+
+    @Test
+    void enrich_springDataCrudRepository_generatesCrudMethodStubs() {
+        JavaClassNode cls = cls("com.example.UserRepository");
+        cls.getInterfaceFqns().add("org.springframework.data.repository.CrudRepository");
+
+        enricher.enrich(cls);
+
+        assertThat(methodNames(cls)).containsAll(List.of(
+            "save", "saveAll", "findById", "existsById", "findAll",
+            "findAllById", "count", "deleteById", "delete", "deleteAllById", "deleteAll"
+        ));
+        assertThat(cls.getMethods()).allMatch(m ->
+            m.isSynthetic() && "spring-data:CrudRepository".equals(m.getGeneratedBy()));
+    }
+
+    @Test
+    void enrich_mapstructMapper_marksDeclaredMethodsSynthetic() {
+        JavaClassNode cls = cls("com.example.UserMapper", "org.mapstruct.Mapper");
+        // Simulate already-parsed interface methods
+        JavaMethodNode toDto = new JavaMethodNode();
+        toDto.setName("toDto"); toDto.setSignature("toDto(User)");
+        toDto.setId(JavaMethodNode.buildId("com.example.UserMapper", "toDto(User)"));
+        cls.getMethods().add(toDto);
+
+        enricher.enrich(cls);
+
+        assertThat(cls.getMethods()).singleElement().satisfies(m -> {
+            assertThat(m.isSynthetic()).isTrue();
+            assertThat(m.getGeneratedBy()).isEqualTo("mapstruct:@Mapper");
+        });
+    }
+
+    @Test
+    void enrichProxyBehaviors_transactionalMethod_addsTransactionalBehavior() {
+        JavaClassNode cls = cls("com.example.OrderService");
+        JavaMethodNode method = new JavaMethodNode();
+        method.setName("placeOrder"); method.setSignature("placeOrder()");
+        method.setId(JavaMethodNode.buildId("com.example.OrderService", "placeOrder()"));
+        method.getAnnotationFqns().add("org.springframework.transaction.annotation.Transactional");
+        cls.getMethods().add(method);
+
+        enricher.enrich(cls);
+
+        assertThat(cls.getMethods().get(0).getProxyBehaviors()).containsExactly("TRANSACTIONAL");
+    }
+
+    @Test
+    void enrichProxyBehaviors_multipleBehaviors_allCaptured() {
+        JavaClassNode cls = cls("com.example.CacheService");
+        JavaMethodNode method = new JavaMethodNode();
+        method.setName("get"); method.setSignature("get()");
+        method.setId(JavaMethodNode.buildId("com.example.CacheService", "get()"));
+        method.getAnnotationFqns().add("org.springframework.cache.annotation.Cacheable");
+        method.getAnnotationFqns().add("org.springframework.scheduling.annotation.Async");
+        cls.getMethods().add(method);
+
+        enricher.enrich(cls);
+
+        assertThat(cls.getMethods().get(0).getProxyBehaviors()).containsExactlyInAnyOrder("CACHEABLE", "ASYNC");
+    }
+
+    @Test
+    void enrichHibernateFields_fieldTypedToEntityClass_markedLazyProxy() {
+        JavaClassNode entity = cls("com.example.Product", "jakarta.persistence.Entity");
+        JavaClassNode order = cls("com.example.Order");
+        JavaFieldNode productField = field(order.getFullyQualifiedName(),
+            "product", "Product", "com.example.Product", "private");
+        order.getFields().add(productField);
+
+        Map<String, JavaClassNode> index = new HashMap<>();
+        index.put(entity.getFullyQualifiedName(), entity);
+        index.put(order.getFullyQualifiedName(), order);
+
+        enricher.enrichHibernateFields(index.values());
+
+        assertThat(order.getFields().get(0).isLazyProxy()).isTrue();
+    }
+
+    @Test
+    void enrichHibernateFields_fieldTypedToNonEntityClass_notMarked() {
+        JavaClassNode nonEntity = cls("com.example.Util");
+        JavaClassNode cls = cls("com.example.Service");
+        JavaFieldNode field = field(cls.getFullyQualifiedName(),
+            "util", "Util", "com.example.Util", "private");
+        cls.getFields().add(field);
+
+        Map<String, JavaClassNode> index = new HashMap<>();
+        index.put(nonEntity.getFullyQualifiedName(), nonEntity);
+        index.put(cls.getFullyQualifiedName(), cls);
+
+        enricher.enrichHibernateFields(index.values());
+
+        assertThat(cls.getFields().get(0).isLazyProxy()).isFalse();
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
