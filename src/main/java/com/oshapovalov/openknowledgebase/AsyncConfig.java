@@ -1,5 +1,6 @@
 package com.oshapovalov.openknowledgebase;
 
+import com.oshapovalov.openknowledgebase.config.EnrichmentProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -14,6 +15,17 @@ public class AsyncConfig {
         executor.setMaxPoolSize(8);
         executor.setQueueCapacity(100);
         executor.setThreadNamePrefix("indexing-");
+        executor.initialize();
+        return executor;
+    }
+
+    @Bean(name = "enrichmentExecutor")
+    public Executor enrichmentExecutor(EnrichmentProperties props) {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(props.getThreadPoolSize());
+        executor.setMaxPoolSize(props.getThreadPoolSize());
+        executor.setQueueCapacity(500);
+        executor.setThreadNamePrefix("enrichment-");
         executor.initialize();
         return executor;
     }
