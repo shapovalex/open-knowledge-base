@@ -3,6 +3,7 @@ let pollTimer = null;
 
 document.getElementById('index-btn').addEventListener('click', async () => {
   const path = document.getElementById('path-input').value.trim();
+  const db   = document.getElementById('db-input').value.trim();
   const errEl = document.getElementById('error-msg');
   errEl.textContent = '';
 
@@ -14,17 +15,21 @@ document.getElementById('index-btn').addEventListener('click', async () => {
   const btn = document.getElementById('index-btn');
   btn.disabled = true;
 
+  const body = { path };
+  if (db) body.database = db;
+
   try {
     const res = await fetch('/api/indexing/java', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path })
+      body: JSON.stringify(body)
     });
     if (!res.ok) {
-      const body = await res.text();
-      errEl.textContent = `Error ${res.status}: ${body}`;
+      const text = await res.text();
+      errEl.textContent = `Error ${res.status}: ${text}`;
     } else {
       document.getElementById('path-input').value = '';
+      document.getElementById('db-input').value = '';
       refreshTasks();
     }
   } catch (e) {
@@ -64,8 +69,9 @@ function renderTaskTable(tasks) {
     return `
       <tr>
         <td>${escHtml(t.type)}</td>
-        <td style="max-width:340px;word-break:break-all">${escHtml(t.path)}</td>
+        <td style="max-width:300px;word-break:break-all">${escHtml(t.path)}</td>
         <td><span class="status status-${t.status}">${t.status}</span></td>
+        <td>${escHtml(t.database || 'neo4j')}</td>
         <td>${t.filesFound}</td>
         <td>${t.filesProcessed}</td>
         <td>${t.errors ? t.errors.length : 0}${errorBlock}</td>
@@ -76,7 +82,7 @@ function renderTaskTable(tasks) {
     <table>
       <thead>
         <tr>
-          <th>Type</th><th>Path</th><th>Status</th>
+          <th>Type</th><th>Path</th><th>Status</th><th>Database</th>
           <th>Found</th><th>Processed</th><th>Errors</th>
         </tr>
       </thead>
