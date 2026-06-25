@@ -204,6 +204,82 @@ class JavaParserServiceTest {
                         && "com.example.UserService".equals(c.targetClassFqn()));
     }
 
+    @Test
+    void parseFile_field_rawTypeNameSetToSimpleName(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "Service.java", """
+            package com.example;
+            import java.util.List;
+            public class Service {
+                private String name;
+                private boolean active;
+                private List<String> items;
+            }
+            """);
+
+        JavaClassNode cls = service.parseFile(file, new JavaParser()).get(0);
+
+        assertThat(cls.getFields())
+            .filteredOn(f -> f.getName().equals("name"))
+            .singleElement().satisfies(f -> assertThat(f.getRawTypeName()).isEqualTo("String"));
+        assertThat(cls.getFields())
+            .filteredOn(f -> f.getName().equals("active"))
+            .singleElement().satisfies(f -> assertThat(f.getRawTypeName()).isEqualTo("boolean"));
+        assertThat(cls.getFields())
+            .filteredOn(f -> f.getName().equals("items"))
+            .singleElement().satisfies(f -> assertThat(f.getRawTypeName()).isEqualTo("List"));
+    }
+
+    @Test
+    void parseFile_methodCreatesObject_capturedInInstantiates(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "Factory.java", """
+            package com.example;
+            import com.model.Product;
+            public class Factory {
+                public void create() {
+                    new Product();
+                }
+            }
+            """);
+
+        JavaMethodNode method = service.parseFile(file, new JavaParser()).get(0).getMethods().get(0);
+
+        assertThat(method.getInstantiates()).contains("com.model.Product");
+    }
+
+    @Test
+    void parseFile_methodCreatesObjectInline_heuristicFallback(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "Builder.java", """
+            package com.example;
+            public class Builder {
+                public void init() {
+                    new StringBuilder();
+                }
+            }
+            """);
+
+        JavaMethodNode method = service.parseFile(file, new JavaParser()).get(0).getMethods().get(0);
+
+        assertThat(method.getInstantiates()).contains("java.lang.StringBuilder");
+    }
+
+    @Test
+    void parseFile_methodReference_capturedInCalls(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "Processor.java", """
+            package com.example;
+            import java.util.List;
+            import java.util.function.Function;
+            public class Processor {
+                public void run() {
+                    Function<String, String> f = String::toUpperCase;
+                }
+            }
+            """);
+
+        JavaMethodNode method = service.parseFile(file, new JavaParser()).get(0).getMethods().get(0);
+
+        assertThat(method.getCalls()).anyMatch(c -> c.methodName().equals("toUpperCase"));
+    }
+
     private File writeJava(Path dir, String filename, String content) throws IOException {
         Path file = dir.resolve(filename);
         Files.writeString(file, content);

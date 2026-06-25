@@ -7,7 +7,11 @@ import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
+import com.github.javaparser.ast.expr.MethodReferenceExpr;
+import com.github.javaparser.ast.expr.ObjectCreationExpr;
+import com.github.javaparser.ast.expr.TypeExpr;
 import com.github.javaparser.ast.type.Type;
+import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.oshapovalov.openknowledgebase.model.*;
@@ -160,6 +164,29 @@ public class JavaParserService {
             }
         });
 
+        decl.findAll(ObjectCreationExpr.class).forEach(expr -> {
+            try {
+                ResolvedConstructorDeclaration resolved = expr.resolve();
+                node.getInstantiates().add(resolved.declaringType().getQualifiedName());
+            } catch (UnsolvedSymbolException | UnsupportedOperationException | IllegalStateException e) {
+                String heuristic = resolveType(expr.getType().getNameAsString(), importMap, packageName);
+                if (heuristic != null) node.getInstantiates().add(heuristic);
+            }
+        });
+
+        decl.findAll(MethodReferenceExpr.class).forEach(ref -> {
+            try {
+                ResolvedMethodDeclaration resolved = ref.resolve();
+                node.getCalls().add(new JavaMethodNode.MethodCall(
+                    resolved.declaringType().getQualifiedName(), resolved.getName()));
+            } catch (UnsolvedSymbolException | UnsupportedOperationException | IllegalStateException e) {
+                String scopeFqn = ref.getScope() instanceof TypeExpr te
+                    ? resolveType(te.getTypeAsString(), importMap, packageName)
+                    : null;
+                node.getCalls().add(new JavaMethodNode.MethodCall(scopeFqn, ref.getIdentifier()));
+            }
+        });
+
         return node;
     }
 
@@ -180,6 +207,17 @@ public class JavaParserService {
             field.setModifiers(modifiers);
             field.setDeclaringClassFqn(classFqn);
             field.setAnnotationFqns(new ArrayList<>(annotationFqns));
+            // Set raw type name (simple name, generics stripped) for use in synthetic setter signatures
+            Type elementType = decl.getElementType();
+            String raw;
+            if (elementType.isPrimitiveType()) {
+                raw = elementType.asPrimitiveType().asString();
+            } else if (elementType.isClassOrInterfaceType()) {
+                raw = elementType.asClassOrInterfaceType().getNameAsString();
+            } else {
+                raw = elementType.asString();
+            }
+            field.setRawTypeName(raw);
             return field;
         }).toList();
     }
