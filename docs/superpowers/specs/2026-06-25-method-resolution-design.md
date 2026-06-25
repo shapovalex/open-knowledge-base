@@ -133,6 +133,7 @@ Unchanged in structure. Reads `method.getCalls()` instead of `method.getUnresolv
 
 ## Testing
 
-- Existing tests pass `new JavaParser()` to `parseFile(file, parser)` — no behavioral change.
-- New test: two classes in the same package (`OrderService` calls `UserService.save()`), assert that the parsed `MethodCall` on `OrderService.process()` has `targetClassFqn = "com.example.UserService"`.
-- New integration-style test: parse both files together with a `JavaParserTypeSolver` configured on a temp directory, assert the call resolves correctly end-to-end.
+- All existing tests update their `parseFile(file)` calls to `parseFile(file, new JavaParser())`.
+- `parseFile_methodCallSameClass_capturedAsUnresolvedCall` renames its assertion from `unresolvedCalls` / `scopeTypeFqn` to `calls` / `targetClassFqn` — expected value `"this"` is unchanged (same-class calls still produce `"this"` via the fallback path when no solver is configured).
+- New test: two classes in the same package (`OrderService` calls `UserService.save()`), configured with a `JavaParserTypeSolver` on the temp directory, assert that the `MethodCall` on `OrderService.process()` has `targetClassFqn = "com.example.UserService"`.
+- New test: `detectSourceRoots` and `detectClassDirectories` return the correct paths for a standard Gradle layout.
