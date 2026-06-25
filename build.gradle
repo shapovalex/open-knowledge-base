@@ -21,6 +21,7 @@ repositories {
 dependencies {
     implementation 'com.github.javaparser:javaparser-core:3.27.0'
     implementation 'org.springframework.boot:spring-boot-starter-neo4j'
+    implementation 'org.springframework.boot:spring-boot-starter-data-neo4j'
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     compileOnly 'org.projectlombok:lombok'
     developmentOnly 'org.springframework.boot:spring-boot-devtools'
