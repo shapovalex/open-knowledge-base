@@ -13,9 +13,14 @@ import java.util.function.Consumer;
 public class TaskRegistry {
     private final Map<String, Holder> tasks = new ConcurrentHashMap<>();
 
+    /** Backward-compatible overload — defaults database to "neo4j". */
     public String createTask(String type, String path) {
+        return createTask(type, path, "neo4j");
+    }
+
+    public String createTask(String type, String path, String database) {
         String taskId = UUID.randomUUID().toString();
-        tasks.put(taskId, new Holder(taskId, type, path));
+        tasks.put(taskId, new Holder(taskId, type, path, database));
         return taskId;
     }
 
@@ -54,19 +59,22 @@ public class TaskRegistry {
     }
 
     private static class Holder {
-        final String taskId, type, path;
+        final String taskId, type, path, database;
         final Instant createdAt = Instant.now();
         volatile Instant updatedAt = Instant.now();
         volatile TaskStatusEnum status = TaskStatusEnum.PENDING;
         volatile int filesFound, filesProcessed;
         final List<TaskError> errors = Collections.synchronizedList(new ArrayList<>());
 
-        Holder(String taskId, String type, String path) {
-            this.taskId = taskId; this.type = type; this.path = path;
+        Holder(String taskId, String type, String path, String database) {
+            this.taskId = taskId;
+            this.type = type;
+            this.path = path;
+            this.database = database;
         }
 
         TaskStatus snapshot() {
-            return new TaskStatus(taskId, type, status, path,
+            return new TaskStatus(taskId, type, status, path, database,
                 createdAt, updatedAt, filesFound, filesProcessed,
                 List.copyOf(errors));
         }

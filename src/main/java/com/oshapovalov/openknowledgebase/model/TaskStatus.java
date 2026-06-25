@@ -8,6 +8,7 @@ public record TaskStatus(
     String type,
     TaskStatusEnum status,
     String path,
+    String database,
     Instant createdAt,
     Instant updatedAt,
     int filesFound,

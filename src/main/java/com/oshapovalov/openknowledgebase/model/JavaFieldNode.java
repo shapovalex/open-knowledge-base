@@ -6,12 +6,17 @@ import java.util.List;
 
 @Data
 public class JavaFieldNode {
-    private String id;            // classFqn#fieldName
+    private String id;
     private String name;
-    private String typeFqn;       // null if unresolvable
+    private String typeFqn;
     private String modifiers;
     private String declaringClassFqn;
     private List<String> annotationFqns = new ArrayList<>();
+
+    // Feature 1: raw type name for setter signatures and boolean detection
+    private String rawTypeName;
+    // Feature 1: Hibernate lazy proxy marker
+    private boolean lazyProxy = false;
 
     public static String buildId(String classFqn, String fieldName) {
         return classFqn + "#" + fieldName;

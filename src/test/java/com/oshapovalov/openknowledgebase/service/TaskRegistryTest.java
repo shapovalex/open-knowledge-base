@@ -73,4 +73,17 @@ class TaskRegistryTest {
     void getTask_unknownId_returnsEmpty() {
         assertThat(registry.getTask("nonexistent")).isEmpty();
     }
+
+    @Test
+    void createTask_withDatabase_snapshotIncludesDatabase() {
+        String id = registry.createTask("JAVA_INDEXING", "/path", "my-db");
+        assertThat(registry.getTask(id)).isPresent()
+            .hasValueSatisfying(t -> assertThat(t.database()).isEqualTo("my-db"));
+    }
+
+    @Test
+    void createTask_withoutDatabase_defaultsToNeo4j() {
+        String id = registry.createTask("JAVA_INDEXING", "/path");
+        assertThat(registry.getTask(id).get().database()).isEqualTo("neo4j");
+    }
 }
