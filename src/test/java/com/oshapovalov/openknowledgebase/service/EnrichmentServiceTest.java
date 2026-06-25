@@ -36,8 +36,9 @@ class EnrichmentServiceTest {
 
         service.enrichAsync("task-1", "neo4j");
 
-        verify(taskRegistry).updateStatus("task-1", TaskStatusEnum.RUNNING);
-        verify(taskRegistry).updateStatus("task-1", TaskStatusEnum.COMPLETED);
+        InOrder order = inOrder(taskRegistry);
+        order.verify(taskRegistry).updateStatus("task-1", TaskStatusEnum.RUNNING);
+        order.verify(taskRegistry).updateStatus("task-1", TaskStatusEnum.COMPLETED);
     }
 
     @Test
