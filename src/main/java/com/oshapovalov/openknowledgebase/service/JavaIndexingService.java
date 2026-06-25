@@ -1,5 +1,6 @@
 package com.oshapovalov.openknowledgebase.service;
 
+import com.github.javaparser.JavaParser;
 import com.oshapovalov.openknowledgebase.model.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,7 +39,7 @@ public class JavaIndexingService {
             Map<String, JavaClassNode> classIndex = new LinkedHashMap<>();
             for (File file : javaFiles) {
                 try {
-                    List<JavaClassNode> parsed = javaParserService.parseFile(file);
+                    List<JavaClassNode> parsed = javaParserService.parseFile(file, new JavaParser());
                     for (JavaClassNode cls : parsed) {
                         classIndex.put(cls.getFullyQualifiedName(), cls);
                     }

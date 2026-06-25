@@ -1,5 +1,6 @@
 package com.oshapovalov.openknowledgebase.service;
 
+import com.github.javaparser.JavaParser;
 import com.oshapovalov.openknowledgebase.model.JavaClassKind;
 import com.oshapovalov.openknowledgebase.model.JavaClassNode;
 import com.oshapovalov.openknowledgebase.model.JavaMethodNode;
@@ -30,7 +31,7 @@ class JavaParserServiceTest {
             }
             """);
 
-        List<JavaClassNode> result = service.parseFile(file);
+        List<JavaClassNode> result = service.parseFile(file, new JavaParser());
 
         assertThat(result).hasSize(1);
         JavaClassNode cls = result.get(0);
@@ -50,7 +51,7 @@ class JavaParserServiceTest {
             public class MyService extends BaseService {}
             """);
 
-        JavaClassNode cls = service.parseFile(file).get(0);
+        JavaClassNode cls = service.parseFile(file, new JavaParser()).get(0);
 
         assertThat(cls.getSuperClassFqn()).isEqualTo("com.base.BaseService");
     }
@@ -63,7 +64,7 @@ class JavaParserServiceTest {
             public class MyRepo implements Repository {}
             """);
 
-        JavaClassNode cls = service.parseFile(file).get(0);
+        JavaClassNode cls = service.parseFile(file, new JavaParser()).get(0);
 
         assertThat(cls.getInterfaceFqns()).containsExactly("com.api.Repository");
     }
@@ -80,7 +81,7 @@ class JavaParserServiceTest {
             }
             """);
 
-        JavaClassNode cls = service.parseFile(file).get(0);
+        JavaClassNode cls = service.parseFile(file, new JavaParser()).get(0);
         assertThat(cls.getMethods()).hasSize(1);
 
         JavaMethodNode method = cls.getMethods().get(0);
@@ -102,7 +103,7 @@ class JavaParserServiceTest {
             }
             """);
 
-        JavaMethodNode method = service.parseFile(file).get(0).getMethods().get(0);
+        JavaMethodNode method = service.parseFile(file, new JavaParser()).get(0).getMethods().get(0);
         assertThat(method.getExceptionFqns()).containsExactly("java.lang.IllegalArgumentException");
     }
 
@@ -116,7 +117,7 @@ class JavaParserServiceTest {
             }
             """);
 
-        JavaClassNode cls = service.parseFile(file).get(0);
+        JavaClassNode cls = service.parseFile(file, new JavaParser()).get(0);
         assertThat(cls.getFields()).hasSize(1);
         assertThat(cls.getFields().get(0).getName()).isEqualTo("userRepo");
         assertThat(cls.getFields().get(0).getTypeFqn()).isEqualTo("com.repo.UserRepo");
@@ -129,7 +130,7 @@ class JavaParserServiceTest {
             public interface MyInterface {}
             """);
 
-        assertThat(service.parseFile(file).get(0).getKind()).isEqualTo(JavaClassKind.INTERFACE);
+        assertThat(service.parseFile(file, new JavaParser()).get(0).getKind()).isEqualTo(JavaClassKind.INTERFACE);
     }
 
     @Test
@@ -139,7 +140,7 @@ class JavaParserServiceTest {
             public enum Color { RED, GREEN, BLUE }
             """);
 
-        assertThat(service.parseFile(file).get(0).getKind()).isEqualTo(JavaClassKind.ENUM);
+        assertThat(service.parseFile(file, new JavaParser()).get(0).getKind()).isEqualTo(JavaClassKind.ENUM);
     }
 
     @Test
@@ -152,7 +153,7 @@ class JavaParserServiceTest {
             }
             """);
 
-        JavaMethodNode runMethod = service.parseFile(file).get(0).getMethods().stream()
+        JavaMethodNode runMethod = service.parseFile(file, new JavaParser()).get(0).getMethods().stream()
             .filter(m -> m.getName().equals("run")).findFirst().orElseThrow();
         assertThat(runMethod.getCalls())
             .anyMatch(c -> c.methodName().equals("validate") && "this".equals(c.targetClassFqn()));

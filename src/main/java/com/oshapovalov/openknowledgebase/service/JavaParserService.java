@@ -1,6 +1,7 @@
 package com.oshapovalov.openknowledgebase.service;
 
-import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.JavaParser;
+import com.github.javaparser.ParseResult;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.body.*;
@@ -8,6 +9,8 @@ import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.type.Type;
 import com.oshapovalov.openknowledgebase.model.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import java.io.File;
 import java.util.*;
@@ -15,6 +18,8 @@ import java.util.stream.Collectors;
 
 @Service
 public class JavaParserService {
+
+    private static final Logger log = LoggerFactory.getLogger(JavaParserService.class);
 
     private static final Set<String> JAVA_LANG = Set.of(
         "String", "Integer", "Long", "Boolean", "Object", "Number", "Byte",
@@ -27,8 +32,10 @@ public class JavaParserService {
         "SuppressWarnings", "FunctionalInterface"
     );
 
-    public List<JavaClassNode> parseFile(File file) throws Exception {
-        CompilationUnit cu = StaticJavaParser.parse(file);
+    public List<JavaClassNode> parseFile(File file, JavaParser parser) throws Exception {
+        ParseResult<CompilationUnit> parseResult = parser.parse(file);
+        CompilationUnit cu = parseResult.getResult()
+            .orElseThrow(() -> new IllegalArgumentException("Failed to parse " + file.getName()));
         String packageName = cu.getPackageDeclaration()
             .map(pd -> pd.getNameAsString()).orElse("");
         Map<String, String> importMap = buildImportMap(cu);
