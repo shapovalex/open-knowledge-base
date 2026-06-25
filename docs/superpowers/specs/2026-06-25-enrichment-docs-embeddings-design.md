@@ -43,7 +43,7 @@ All classes processed concurrently via a bounded thread pool (size 2 by default)
 
 ### Phase 2 — Methods + Fields
 
-Begins only after all Phase 1 work completes.
+Begins only after all Phase 1 work completes, even if Phase 1 processed zero classes (all already documented). Phase 2 always runs independently.
 
 Query: all `JavaMethod` and `JavaField` nodes where `documentation IS NULL`.
 
@@ -182,7 +182,7 @@ private int fieldsFound;
 private int fieldsProcessed;
 ```
 
-Task type: `ENRICHMENT`. Per-entity errors use the entity's FQN as the "file" field in the existing `errors` list.
+Task type: `ENRICHMENT` — add this value to `TaskStatusEnum`. Per-entity errors use the entity's FQN as the "file" field in the existing `errors` list.
 
 ---
 
