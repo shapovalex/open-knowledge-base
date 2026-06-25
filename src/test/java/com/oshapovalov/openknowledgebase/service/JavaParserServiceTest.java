@@ -1,0 +1,166 @@
+package com.oshapovalov.openknowledgebase.service;
+
+import com.oshapovalov.openknowledgebase.model.JavaClassKind;
+import com.oshapovalov.openknowledgebase.model.JavaClassNode;
+import com.oshapovalov.openknowledgebase.model.JavaMethodNode;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class JavaParserServiceTest {
+    private JavaParserService service;
+
+    @BeforeEach
+    void setUp() { service = new JavaParserService(); }
+
+    @Test
+    void parseFile_simpleClass_extractsClassMetadata(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "Greeter.java", """
+            package com.example;
+            public class Greeter {
+                public void greet(String name) {
+                    System.out.println(name);
+                }
+            }
+            """);
+
+        List<JavaClassNode> result = service.parseFile(file);
+
+        assertThat(result).hasSize(1);
+        JavaClassNode cls = result.get(0);
+        assertThat(cls.getFullyQualifiedName()).isEqualTo("com.example.Greeter");
+        assertThat(cls.getSimpleName()).isEqualTo("Greeter");
+        assertThat(cls.getKind()).isEqualTo(JavaClassKind.CLASS);
+        assertThat(cls.getFilePath()).isEqualTo(file.getAbsolutePath());
+        assertThat(cls.isResolved()).isTrue();
+        assertThat(cls.getSourceCode()).contains("class Greeter");
+    }
+
+    @Test
+    void parseFile_classWithImportedSuperclass_resolvesSuperFqn(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "MyService.java", """
+            package com.example;
+            import com.base.BaseService;
+            public class MyService extends BaseService {}
+            """);
+
+        JavaClassNode cls = service.parseFile(file).get(0);
+
+        assertThat(cls.getSuperClassFqn()).isEqualTo("com.base.BaseService");
+    }
+
+    @Test
+    void parseFile_classImplementsInterface_resolvesInterfaceFqn(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "MyRepo.java", """
+            package com.example;
+            import com.api.Repository;
+            public class MyRepo implements Repository {}
+            """);
+
+        JavaClassNode cls = service.parseFile(file).get(0);
+
+        assertThat(cls.getInterfaceFqns()).containsExactly("com.api.Repository");
+    }
+
+    @Test
+    void parseFile_method_extractsParametersAndReturnType(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "Calculator.java", """
+            package com.example;
+            import com.model.Result;
+            public class Calculator {
+                public Result add(int a, String label) {
+                    return null;
+                }
+            }
+            """);
+
+        JavaClassNode cls = service.parseFile(file).get(0);
+        assertThat(cls.getMethods()).hasSize(1);
+
+        JavaMethodNode method = cls.getMethods().get(0);
+        assertThat(method.getName()).isEqualTo("add");
+        assertThat(method.getReturnTypeFqn()).isEqualTo("com.model.Result");
+        assertThat(method.getParameters()).hasSize(1); // int is skipped (primitive)
+        assertThat(method.getParameters().get(0).typeFqn()).isEqualTo("java.lang.String");
+        assertThat(method.getParameters().get(0).paramName()).isEqualTo("label");
+        assertThat(method.getDeclaringClassFqn()).isEqualTo("com.example.Calculator");
+        assertThat(method.getSourceCode()).contains("public Result add");
+    }
+
+    @Test
+    void parseFile_methodThrowsException_capturesExceptionFqn(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "Validator.java", """
+            package com.example;
+            public class Validator {
+                public void validate(String input) throws IllegalArgumentException {}
+            }
+            """);
+
+        JavaMethodNode method = service.parseFile(file).get(0).getMethods().get(0);
+        assertThat(method.getExceptionFqns()).containsExactly("java.lang.IllegalArgumentException");
+    }
+
+    @Test
+    void parseFile_field_extractedWithType(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "Service.java", """
+            package com.example;
+            import com.repo.UserRepo;
+            public class Service {
+                private UserRepo userRepo;
+            }
+            """);
+
+        JavaClassNode cls = service.parseFile(file).get(0);
+        assertThat(cls.getFields()).hasSize(1);
+        assertThat(cls.getFields().get(0).getName()).isEqualTo("userRepo");
+        assertThat(cls.getFields().get(0).getTypeFqn()).isEqualTo("com.repo.UserRepo");
+    }
+
+    @Test
+    void parseFile_interface_kindIsInterface(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "MyInterface.java", """
+            package com.example;
+            public interface MyInterface {}
+            """);
+
+        assertThat(service.parseFile(file).get(0).getKind()).isEqualTo(JavaClassKind.INTERFACE);
+    }
+
+    @Test
+    void parseFile_enum_kindIsEnum(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "Color.java", """
+            package com.example;
+            public enum Color { RED, GREEN, BLUE }
+            """);
+
+        assertThat(service.parseFile(file).get(0).getKind()).isEqualTo(JavaClassKind.ENUM);
+    }
+
+    @Test
+    void parseFile_methodCallSameClass_capturedAsUnresolvedCall(@TempDir Path dir) throws Exception {
+        File file = writeJava(dir, "Processor.java", """
+            package com.example;
+            public class Processor {
+                public void run() { validate(); }
+                private void validate() {}
+            }
+            """);
+
+        JavaMethodNode runMethod = service.parseFile(file).get(0).getMethods().stream()
+            .filter(m -> m.getName().equals("run")).findFirst().orElseThrow();
+        assertThat(runMethod.getUnresolvedCalls())
+            .anyMatch(c -> c.methodName().equals("validate") && "this".equals(c.scopeTypeFqn()));
+    }
+
+    private File writeJava(Path dir, String filename, String content) throws IOException {
+        Path file = dir.resolve(filename);
+        Files.writeString(file, content);
+        return file.toFile();
+    }
+}

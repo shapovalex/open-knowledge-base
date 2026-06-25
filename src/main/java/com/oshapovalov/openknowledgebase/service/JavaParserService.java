@@ -1,0 +1,202 @@
+package com.oshapovalov.openknowledgebase.service;
+
+import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.ImportDeclaration;
+import com.github.javaparser.ast.body.*;
+import com.github.javaparser.ast.expr.AnnotationExpr;
+import com.github.javaparser.ast.expr.MethodCallExpr;
+import com.github.javaparser.ast.type.Type;
+import com.oshapovalov.openknowledgebase.model.*;
+import org.springframework.stereotype.Service;
+import java.io.File;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Service
+public class JavaParserService {
+
+    private static final Set<String> JAVA_LANG = Set.of(
+        "String", "Integer", "Long", "Boolean", "Object", "Number", "Byte",
+        "Short", "Character", "Float", "Double", "Void", "Exception",
+        "RuntimeException", "Throwable", "Error", "IllegalArgumentException",
+        "IllegalStateException", "NullPointerException",
+        "UnsupportedOperationException", "IndexOutOfBoundsException",
+        "StringBuilder", "StringBuffer", "Comparable", "Iterable",
+        "Runnable", "Thread", "System", "Math", "Override", "Deprecated",
+        "SuppressWarnings", "FunctionalInterface"
+    );
+
+    public List<JavaClassNode> parseFile(File file) throws Exception {
+        CompilationUnit cu = StaticJavaParser.parse(file);
+        String packageName = cu.getPackageDeclaration()
+            .map(pd -> pd.getNameAsString()).orElse("");
+        Map<String, String> importMap = buildImportMap(cu);
+
+        List<JavaClassNode> result = new ArrayList<>();
+        cu.findAll(ClassOrInterfaceDeclaration.class)
+            .forEach(decl -> result.add(parseClassOrInterface(decl, packageName, importMap, file)));
+        cu.findAll(EnumDeclaration.class)
+            .forEach(decl -> result.add(parseEnum(decl, packageName, importMap, file)));
+        cu.findAll(AnnotationDeclaration.class)
+            .forEach(decl -> result.add(parseAnnotation(decl, packageName, importMap, file)));
+        return result;
+    }
+
+    private JavaClassNode parseClassOrInterface(ClassOrInterfaceDeclaration decl,
+            String packageName, Map<String, String> importMap, File file) {
+        JavaClassNode node = new JavaClassNode();
+        String simpleName = decl.getNameAsString();
+        String fqn = fqn(packageName, simpleName);
+        node.setFullyQualifiedName(fqn);
+        node.setSimpleName(simpleName);
+        node.setKind(decl.isInterface() ? JavaClassKind.INTERFACE : JavaClassKind.CLASS);
+        node.setSourceCode(decl.toString());
+        node.setFilePath(file.getAbsolutePath());
+
+        decl.getExtendedTypes().forEach(t ->
+            node.setSuperClassFqn(resolveType(t.getNameAsString(), importMap, packageName)));
+        decl.getImplementedTypes().forEach(t ->
+            node.getInterfaceFqns().add(resolveType(t.getNameAsString(), importMap, packageName)));
+        decl.getAnnotations().forEach(a ->
+            node.getAnnotationFqns().add(resolveType(a.getNameAsString(), importMap, packageName)));
+
+        decl.getMethods().forEach(m ->
+            node.getMethods().add(parseMethod(m, fqn, importMap, packageName)));
+        decl.getFields().forEach(f ->
+            parseFields(f, fqn, importMap, packageName).forEach(node.getFields()::add));
+        return node;
+    }
+
+    private JavaClassNode parseEnum(EnumDeclaration decl, String packageName,
+            Map<String, String> importMap, File file) {
+        JavaClassNode node = new JavaClassNode();
+        String simpleName = decl.getNameAsString();
+        String fqn = fqn(packageName, simpleName);
+        node.setFullyQualifiedName(fqn);
+        node.setSimpleName(simpleName);
+        node.setKind(JavaClassKind.ENUM);
+        node.setSourceCode(decl.toString());
+        node.setFilePath(file.getAbsolutePath());
+        decl.getImplementedTypes().forEach(t ->
+            node.getInterfaceFqns().add(resolveType(t.getNameAsString(), importMap, packageName)));
+        decl.getMethods().forEach(m ->
+            node.getMethods().add(parseMethod(m, fqn, importMap, packageName)));
+        return node;
+    }
+
+    private JavaClassNode parseAnnotation(AnnotationDeclaration decl, String packageName,
+            Map<String, String> importMap, File file) {
+        JavaClassNode node = new JavaClassNode();
+        String simpleName = decl.getNameAsString();
+        node.setFullyQualifiedName(fqn(packageName, simpleName));
+        node.setSimpleName(simpleName);
+        node.setKind(JavaClassKind.ANNOTATION);
+        node.setSourceCode(decl.toString());
+        node.setFilePath(file.getAbsolutePath());
+        return node;
+    }
+
+    private JavaMethodNode parseMethod(MethodDeclaration decl, String classFqn,
+            Map<String, String> importMap, String packageName) {
+        JavaMethodNode node = new JavaMethodNode();
+        node.setName(decl.getNameAsString());
+        String signature = buildSignature(decl);
+        node.setSignature(signature);
+        node.setId(JavaMethodNode.buildId(classFqn, signature));
+        node.setDeclaringClassFqn(classFqn);
+        node.setModifiers(decl.getModifiers().stream()
+            .map(m -> m.getKeyword().asString()).collect(Collectors.joining(" ")));
+        node.setSourceCode(decl.toString());
+
+        String returnFqn = resolveTypeName(decl.getType(), importMap, packageName);
+        node.setReturnTypeFqn(returnFqn);
+
+        int[] pos = {0};
+        decl.getParameters().forEach(param -> {
+            String typeFqn = resolveTypeName(param.getType(), importMap, packageName);
+            if (typeFqn != null) {
+                node.getParameters().add(new JavaMethodNode.ParameterRef(
+                    typeFqn, param.getNameAsString(), pos[0]));
+            }
+            pos[0]++;
+        });
+
+        decl.getThrownExceptions().forEach(t -> {
+            String fqn = resolveType(t.asString(), importMap, packageName);
+            if (fqn != null) node.getExceptionFqns().add(fqn);
+        });
+
+        decl.getAnnotations().forEach(a ->
+            node.getAnnotationFqns().add(resolveType(a.getNameAsString(), importMap, packageName)));
+
+        decl.findAll(MethodCallExpr.class).forEach(call -> {
+            String scopeFqn = call.getScope()
+                .map(scope -> resolveType(scope.toString(), importMap, packageName))
+                .orElse("this");
+            node.getUnresolvedCalls().add(
+                new JavaMethodNode.UnresolvedCall(scopeFqn, call.getNameAsString()));
+        });
+
+        return node;
+    }
+
+    private List<JavaFieldNode> parseFields(FieldDeclaration decl, String classFqn,
+            Map<String, String> importMap, String packageName) {
+        String typeFqn = resolveTypeName(decl.getElementType(), importMap, packageName);
+        String modifiers = decl.getModifiers().stream()
+            .map(m -> m.getKeyword().asString()).collect(Collectors.joining(" "));
+        List<String> annotationFqns = decl.getAnnotations().stream()
+            .map(a -> resolveType(a.getNameAsString(), importMap, packageName))
+            .toList();
+
+        return decl.getVariables().stream().map(var -> {
+            JavaFieldNode field = new JavaFieldNode();
+            field.setName(var.getNameAsString());
+            field.setId(JavaFieldNode.buildId(classFqn, var.getNameAsString()));
+            field.setTypeFqn(typeFqn);
+            field.setModifiers(modifiers);
+            field.setDeclaringClassFqn(classFqn);
+            field.setAnnotationFqns(new ArrayList<>(annotationFqns));
+            return field;
+        }).toList();
+    }
+
+    private Map<String, String> buildImportMap(CompilationUnit cu) {
+        Map<String, String> map = new HashMap<>();
+        for (ImportDeclaration imp : cu.getImports()) {
+            if (!imp.isAsterisk() && !imp.isStatic()) {
+                map.put(imp.getName().getIdentifier(), imp.getNameAsString());
+            }
+        }
+        return map;
+    }
+
+    String resolveType(String simpleName, Map<String, String> importMap, String packageName) {
+        if (simpleName == null || simpleName.isBlank()) return null;
+        if (simpleName.contains(".")) return simpleName;
+        if (importMap.containsKey(simpleName)) return importMap.get(simpleName);
+        if (JAVA_LANG.contains(simpleName)) return "java.lang." + simpleName;
+        return packageName.isEmpty() ? simpleName : packageName + "." + simpleName;
+    }
+
+    private String resolveTypeName(Type type, Map<String, String> importMap, String packageName) {
+        if (type.isPrimitiveType() || type.isVoidType()) return null;
+        if (type.isArrayType())
+            return resolveTypeName(type.asArrayType().getComponentType(), importMap, packageName);
+        if (type.isClassOrInterfaceType())
+            return resolveType(type.asClassOrInterfaceType().getNameAsString(), importMap, packageName);
+        return null;
+    }
+
+    private String buildSignature(MethodDeclaration decl) {
+        String params = decl.getParameters().stream()
+            .map(p -> p.getTypeAsString())
+            .collect(Collectors.joining(","));
+        return decl.getNameAsString() + "(" + params + ")";
+    }
+
+    private String fqn(String packageName, String simpleName) {
+        return packageName.isEmpty() ? simpleName : packageName + "." + simpleName;
+    }
+}
