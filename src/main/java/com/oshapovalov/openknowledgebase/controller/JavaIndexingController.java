@@ -30,8 +30,9 @@ public class JavaIndexingController {
             return ResponseEntity.badRequest()
                 .body(Map.of("error", "Path does not exist or is not a directory"));
         }
-        String taskId = taskRegistry.createTask("JAVA_INDEXING", request.path());
-        indexingService.indexAsync(taskId, request.path());
+        String normalizedPath = resolved.toString();
+        String taskId = taskRegistry.createTask("JAVA_INDEXING", normalizedPath);
+        indexingService.indexAsync(taskId, normalizedPath);
         return ResponseEntity.ok(Map.of("taskId", taskId, "status", "PENDING"));
     }
 
