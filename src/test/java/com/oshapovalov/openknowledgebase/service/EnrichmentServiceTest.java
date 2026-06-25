@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.concurrent.Executor;
+import org.mockito.InOrder;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -60,6 +61,10 @@ class EnrichmentServiceTest {
         // Phase 2 fetches always happen
         verify(contextBuilder).fetchUnprocessedMethodIds("neo4j");
         verify(contextBuilder).fetchUnprocessedFieldIds("neo4j");
+        // Phase 1 must complete (saveClassEnrichment) before Phase 2 starts (fetchUnprocessedMethodIds)
+        InOrder order = inOrder(contextBuilder);
+        order.verify(contextBuilder).saveClassEnrichment(any(), any(), any(), any());
+        order.verify(contextBuilder).fetchUnprocessedMethodIds(any());
     }
 
     @Test
