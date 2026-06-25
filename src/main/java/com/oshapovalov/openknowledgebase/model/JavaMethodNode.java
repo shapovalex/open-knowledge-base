@@ -17,13 +17,13 @@ public class JavaMethodNode {
     private List<ParameterRef> parameters = new ArrayList<>();
     private List<String> exceptionFqns = new ArrayList<>();
     private List<String> annotationFqns = new ArrayList<>();
-    private List<UnresolvedCall> unresolvedCalls = new ArrayList<>();
+    private List<MethodCall> calls = new ArrayList<>();
 
     public record ParameterRef(String typeFqn, String paramName, int position) {}
 
-    // scopeTypeFqn: resolved FQN of the object the method is called on,
-    //               "this" for same-class calls, null if unresolvable
-    public record UnresolvedCall(String scopeTypeFqn, String methodName) {}
+    // targetClassFqn: Symbol Solver-confirmed FQN of the declaring type,
+    //                 or heuristic best-effort on fallback; "this" for same-class calls
+    public record MethodCall(String targetClassFqn, String methodName) {}
 
     public static String buildId(String classFqn, String signature) {
         return classFqn + "#" + signature;

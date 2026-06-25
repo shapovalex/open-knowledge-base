@@ -143,7 +143,7 @@ class JavaParserServiceTest {
     }
 
     @Test
-    void parseFile_methodCallSameClass_capturedAsUnresolvedCall(@TempDir Path dir) throws Exception {
+    void parseFile_methodCallSameClass_capturedAsCall(@TempDir Path dir) throws Exception {
         File file = writeJava(dir, "Processor.java", """
             package com.example;
             public class Processor {
@@ -154,8 +154,8 @@ class JavaParserServiceTest {
 
         JavaMethodNode runMethod = service.parseFile(file).get(0).getMethods().stream()
             .filter(m -> m.getName().equals("run")).findFirst().orElseThrow();
-        assertThat(runMethod.getUnresolvedCalls())
-            .anyMatch(c -> c.methodName().equals("validate") && "this".equals(c.scopeTypeFqn()));
+        assertThat(runMethod.getCalls())
+            .anyMatch(c -> c.methodName().equals("validate") && "this".equals(c.targetClassFqn()));
     }
 
     private File writeJava(Path dir, String filename, String content) throws IOException {

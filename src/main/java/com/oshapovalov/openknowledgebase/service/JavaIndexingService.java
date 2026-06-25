@@ -305,10 +305,10 @@ public class JavaIndexingService {
 
         for (JavaClassNode cls : classIndex.values()) {
             for (JavaMethodNode method : cls.getMethods()) {
-                for (JavaMethodNode.UnresolvedCall call : method.getUnresolvedCalls()) {
-                    String targetClassFqn = "this".equals(call.scopeTypeFqn())
+                for (JavaMethodNode.MethodCall call : method.getCalls()) {
+                    String targetClassFqn = "this".equals(call.targetClassFqn())
                         ? cls.getFullyQualifiedName()
-                        : call.scopeTypeFqn();
+                        : call.targetClassFqn();
                     if (targetClassFqn == null) continue;
 
                     Map<String, List<String>> targetMethods = methodLookup.get(targetClassFqn);

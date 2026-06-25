@@ -139,8 +139,8 @@ public class JavaParserService {
             String scopeFqn = call.getScope()
                 .map(scope -> resolveType(scope.toString(), importMap, packageName))
                 .orElse("this");
-            node.getUnresolvedCalls().add(
-                new JavaMethodNode.UnresolvedCall(scopeFqn, call.getNameAsString()));
+            node.getCalls().add(
+                new JavaMethodNode.MethodCall(scopeFqn, call.getNameAsString()));
         });
 
         return node;
